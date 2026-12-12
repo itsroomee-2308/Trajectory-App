@@ -8,7 +8,7 @@ import { LIBRARY, formatDataValue } from "@/lib/data/library";
 import { inr } from "@/lib/engine/util";
 import { LifeRadar, TwoFutures } from "./Charts";
 
-type Writer = { source: string; model?: string; reason?: string };
+type Writer = { source: string; model?: string; reason?: string; detail?: string };
 const AREAS: AreaId[] = ["career", "finance", "health", "mind", "relationships", "purpose"];
 
 const bandStyle: Record<Band, { chip: string; label: string }> = {
@@ -116,6 +116,7 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
         <p className="no-print mb-6 rounded-2xl bg-amber-soft px-4 py-3 text-sm text-amber-700">
           <strong>Basic report. </strong>
           {REASON[writer?.reason ?? "other"] ?? REASON.other}
+          {writer?.detail && <span className="mt-1 block font-mono text-xs opacity-80">Technical detail: {writer.detail}</span>}
         </p>
       )}
 

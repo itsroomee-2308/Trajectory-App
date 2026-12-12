@@ -3,9 +3,12 @@ import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 
 /**
  * Gemini (Google AI Studio) client.
- * Set GEMINI_API_KEY in the hosting settings. GEMINI_MODEL is optional.
- * If a model isn't available on the account, or its free-tier quota is used up,
- * the next model in the list is tried.
+ * Set GEMINI_API_KEY in the hosting settings. GEMINI_MODEL is optional (comma-separated list allowed).
+ *
+ * For each model, Roomee first asks for output in the exact report structure (structured output).
+ * If Gemini rejects that request or returns broken JSON, it retries once in plain JSON mode with the
+ * structure described in the prompt. If a model is missing, overloaded or out of free quota, the next
+ * model in the list is tried.
  */
 const DEFAULT_MODELS = ["gemini-3.6-flash", "gemini-3.8-flash"];
 
@@ -40,52 +43,78 @@ export class GeminiError extends Error {
 function classify(msg: string): GeminiError["kind"] {
   if (/429|RESOURCE_EXHAUSTED|quota|rate limit/i.test(msg)) return "quota";
   if (/timed out|deadline/i.test(msg)) return "timeout";
-  if (/not found|404|not supported|permission|403|does not exist|unavailable|503|overloaded/i.test(msg)) return "unavailable";
+  if (/model.*not found|404|not supported for|does not exist|UNAVAILABLE|503|overloaded|PERMISSION_DENIED/i.test(msg)) return "unavailable";
   return "other";
 }
 
-export async function generateJson<T>(opts: {
+/** Pulls the JSON object out of a reply, even if it's wrapped in ``` fences or has text around it. */
+function parseJson<T>(text: string): T {
+  const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  try {
+    return JSON.parse(t) as T;
+  } catch {
+    const start = t.indexOf("{");
+    const end = t.lastIndexOf("}");
+    if (start >= 0 && end > start) return JSON.parse(t.slice(start, end + 1)) as T;
+    throw new Error("no JSON object found");
+  }
+}
+
+async function callOnce<T>(model: string, mode: "schema" | "plain", opts: GenerateOpts): Promise<T> {
+  const isGemini3 = model.startsWith("gemini-3");
+  const level = opts.effort === "minimal" ? ThinkingLevel.MINIMAL : opts.effort === "medium" ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
+  const prompt =
+    mode === "schema"
+      ? opts.prompt
+      : `${opts.prompt}\n\nReturn ONLY one JSON object (no markdown, no commentary) that follows this JSON Schema exactly — every required field, written in full:\n${JSON.stringify(opts.schema)}`;
+  const res = await withTimeout(
+    ai().models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction: opts.system,
+        responseMimeType: "application/json",
+        ...(mode === "schema" ? { responseJsonSchema: opts.schema } : {}),
+        temperature: opts.temperature ?? 1,
+        ...(isGemini3 ? { thinkingConfig: { thinkingLevel: level } } : {}),
+      },
+    }),
+    opts.timeoutMs ?? 120_000
+  );
+  const text = res.text ?? "";
+  const finish = res.candidates?.[0]?.finishReason ?? "unknown";
+  if (!text) throw new Error(`Gemini returned no text (finish reason: ${finish}${res.promptFeedback?.blockReason ? `, blocked: ${res.promptFeedback.blockReason}` : ""})`);
+  try {
+    return parseJson<T>(text);
+  } catch {
+    throw new Error(`Gemini's reply wasn't complete JSON (${text.length} characters, finish reason: ${finish})`);
+  }
+}
+
+type GenerateOpts = {
   system: string;
   prompt: string;
   schema: object;
   effort?: "minimal" | "low" | "medium";
   temperature?: number;
-  maxOutputTokens?: number;
   timeoutMs?: number;
-}): Promise<{ data: T; model: string }> {
+};
+
+export async function generateJson<T>(opts: GenerateOpts): Promise<{ data: T; model: string }> {
   let last: GeminiError | null = null;
   for (const model of models()) {
-    try {
-      const isGemini3 = model.startsWith("gemini-3");
-      const level = opts.effort === "minimal" ? ThinkingLevel.MINIMAL : opts.effort === "medium" ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
-      const res = await withTimeout(
-        ai().models.generateContent({
-          model,
-          contents: opts.prompt,
-          config: {
-            systemInstruction: opts.system,
-            responseMimeType: "application/json",
-            responseJsonSchema: opts.schema,
-            temperature: opts.temperature ?? 1,
-            ...(opts.maxOutputTokens ? { maxOutputTokens: opts.maxOutputTokens } : {}),
-            ...(isGemini3 ? { thinkingConfig: { thinkingLevel: level } } : {}),
-          },
-        }),
-        opts.timeoutMs ?? 120_000
-      );
-      const text = res.text ?? "";
+    for (const mode of ["schema", "plain"] as const) {
       try {
-        return { data: JSON.parse(text) as T, model };
-      } catch {
-        throw new Error(`Gemini returned text that isn't valid JSON (${text.length} characters, finish reason ${res.candidates?.[0]?.finishReason ?? "unknown"})`);
+        return { data: await callOnce<T>(model, mode, opts), model };
+      } catch (err) {
+        const msg = String((err as Error)?.message ?? err);
+        last = new GeminiError(`${model} (${mode}): ${msg.slice(0, 600)}`, classify(msg));
+        console.warn("[roomee] Gemini call failed:", last.message);
+        if (last.kind !== "other") break; // quota/missing/busy → next model; timeout → stop below
       }
-    } catch (err) {
-      const msg = String((err as Error)?.message ?? err);
-      last = new GeminiError(`${model}: ${msg.slice(0, 500)}`, classify(msg));
-      console.warn("[roomee] Gemini call failed:", last.message);
-      // Try the next model only when this one is missing, overloaded or out of quota.
-      if (last.kind === "other" || last.kind === "timeout") break;
     }
+    if (last && last.kind === "timeout") break;
+    if (last && last.kind === "other") break; // both modes failed for a non-quota reason
   }
   throw last ?? new GeminiError("No Gemini model configured", "other");
 }

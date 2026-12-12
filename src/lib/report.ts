@@ -7,7 +7,7 @@ import { fallbackNarrative } from "./ai/fallback";
 import { keywordCrisis } from "./ai/crisis";
 import type { Answers } from "./questions";
 
-export type Writer = { source: "gemini" | "template"; model?: string; reason?: "no_key" | "quota" | "timeout" | "unavailable" | "other" };
+export type Writer = { source: "gemini" | "template"; model?: string; reason?: "no_key" | "quota" | "timeout" | "unavailable" | "other"; detail?: string };
 export type ReportResult = { kind: "crisis" } | { kind: "report"; analysis: Analysis; narrative: Narrative; writer: Writer };
 
 export async function buildReport(answers: Answers): Promise<ReportResult> {
@@ -25,15 +25,15 @@ export async function buildReport(answers: Answers): Promise<ReportResult> {
       schema: NARRATIVE_SCHEMA,
       effort: "medium",
       temperature: 1,
-      maxOutputTokens: 32_000,
-      timeoutMs: 170_000,
+      timeoutMs: 150_000,
     });
     if (data.explicitSelfHarmIntent) return { kind: "crisis" };
     return { kind: "report", analysis, narrative: tidy(data, analysis), writer: { source: "gemini", model } };
   } catch (err) {
     const reason = err instanceof GeminiError ? err.kind : "other";
     console.warn("[roomee] using basic report:", String((err as Error)?.message ?? err));
-    return { kind: "report", analysis, narrative: fallbackNarrative(analysis), writer: { source: "template", reason } };
+    const detail = String((err as Error)?.message ?? err).slice(0, 300);
+    return { kind: "report", analysis, narrative: fallbackNarrative(analysis), writer: { source: "template", reason, detail } };
   }
 }
 

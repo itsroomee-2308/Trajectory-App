@@ -35,7 +35,8 @@ export type Narrative = {
 };
 
 const str = (description: string) => ({ type: "string", description });
-const strArr = (description: string, min = 1, max = 8) => ({ type: "array", items: { type: "string" }, minItems: min, maxItems: max, description });
+// Counts go in descriptions, not minItems/maxItems: large schemas with many constraints can be rejected by the API.
+const strArr = (description: string, min = 1, max = 8) => ({ type: "array", items: { type: "string" }, description: `${description} (${min}–${max} items)` });
 
 const area = {
   type: "object",
@@ -78,17 +79,15 @@ export const NARRATIVE_SCHEMA = {
       properties: { career: area, finance: area, health: area, mind: area, relationships: area, purpose: area },
       required: ["career", "finance", "health", "mind", "relationships", "purpose"],
     },
-    shortTerm: { type: "array", items: forecast, minItems: 4, maxItems: 7, description: "Next 1–3 years if nothing changes, across all areas." },
-    midTerm: { type: "array", items: forecast, minItems: 3, maxItems: 6, description: "3–7 years if nothing changes." },
-    longTerm: { type: "array", items: forecast, minItems: 3, maxItems: 5, description: "7–15 years if nothing changes." },
+    shortTerm: { type: "array", items: forecast, description: "Next 1–3 years if nothing changes, across all areas. (4–7 items)" },
+    midTerm: { type: "array", items: forecast, description: "3–7 years if nothing changes. (3–6 items)" },
+    longTerm: { type: "array", items: forecast, description: "7–15 years if nothing changes. (3–5 items)" },
     oldAge: str("A paragraph on their retirement years if nothing changes."),
     worstCase: str("A paragraph: a realistic worst-case chain of events."),
     bestCaseWithoutChange: str("A paragraph: the best realistic outcome if they change nothing."),
     probabilities: {
       type: "array",
-      minItems: 6,
-      maxItems: 10,
-      description: "Odds across ALL areas (money, career, health, mind, relationships, purpose). Use Roomee's simulated money odds where given; estimate the rest.",
+      description: "Odds across ALL areas (money, career, health, mind, relationships, purpose). Use Roomee's simulated money odds where given; estimate the rest. (6–10 items)",
       items: {
         type: "object",
         properties: { outcome: str("The outcome."), ifNothingChanges: str("e.g. '70–80%'."), withTheRoadmap: str("e.g. '25–35%'."), why: str("One line: the main driver.") },
@@ -137,9 +136,7 @@ export const NARRATIVE_SCHEMA = {
     },
     roadmap: {
       type: "array",
-      minItems: 4,
-      maxItems: 6,
-      description: "A phased roadmap to THEIR 5-year goal, specific to their profession, city, money and health.",
+      description: "A phased roadmap to THEIR 5-year goal, specific to their profession, city, money and health. (4–6 items)",
       items: {
         type: "object",
         properties: {
