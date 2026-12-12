@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="300" viewBox="0 0 1120 300">
+    
+    <svg x="20" y="22" width="256" height="256" viewBox="0 0 256 256"><rect x="0" y="0" width="256" height="256" rx="62" fill="none" stroke="#17202D" stroke-width="13"/><path d="M36 196 C78 140 121 156 220 72" fill="none" stroke="#17202D" stroke-width="17" stroke-linecap="round"/><circle cx="178" cy="72" r="17" fill="#17202D"/></svg>
+    <text x="320" y="205" font-family="Inter Display, Inter, Arial, sans-serif" font-size="174" font-weight="750" letter-spacing="-9" fill="#17202D">roomee</text>
+    <circle cx="1000" cy="194" r="14" fill="#17202D"/>
+    
+    </svg>

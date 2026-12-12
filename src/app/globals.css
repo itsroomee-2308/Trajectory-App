@@ -1,26 +1,69 @@
 @import "tailwindcss";
+@import "@fontsource-variable/manrope";
+@import "@fontsource-variable/inter";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Roomee brand tokens — from the Roomee Brand Identity & Design System v1.0 */
+@theme {
+  --color-navy: #17202d;
+  --color-navy-700: #2a3546;
+  --color-navy-500: #4b5667;
+  --color-navy-300: #8a93a1;
+  --color-teal: #83c9b6;
+  --color-teal-50: #eef8f4;
+  --color-teal-600: #12937a;
+  --color-teal-700: #0e7c66;
+  --color-teal-800: #0b6352;
+  --color-ivory: #f7f6f1;
+  --color-mint: #ddf2ea;
+  --color-lavender: #e9e7f6;
+  --color-sky: #dceaf5;
+  --color-coral: #eba99c;
+  --color-coral-700: #b5503d;
+  --color-amber-soft: #f9eeda;
+  --color-amber-700: #9a6408;
+  --color-red-soft: #fbebeb;
+  --color-red-700: #b33a3a;
+
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Manrope Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  background: var(--color-ivory);
+  color: var(--color-navy);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-teal-600);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #fff;
+  }
+  .print-break {
+    break-before: page;
+  }
+  .avoid-break {
+    break-inside: avoid;
+  }
 }

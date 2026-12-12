@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="300" viewBox="0 0 1120 300">
+    
+    <svg x="20" y="22" width="256" height="256" viewBox="0 0 256 256"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#087F9D"/><stop offset="0.55" stop-color="#27B9AC"/><stop offset="1" stop-color="#83C9B6"/></linearGradient>
+<linearGradient id="path" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#A7E7D2"/><stop offset="1" stop-color="#E1F6E9"/></linearGradient>
+<clipPath id="clip"><rect x="0" y="0" width="256" height="256" rx="62"/></clipPath>
+</defs>
+<g clip-path="url(#clip)">
+<rect width="256" height="256" fill="url(#bg)"/>
+<circle cx="164" cy="102" r="35" fill="#FFC58F"/>
+<path d="M-8 160 C42 116 82 112 127 123 C170 133 203 122 270 142 L270 270 L-8 270Z" fill="#14566A"/>
+<path d="M-10 256 C29 203 60 181 111 164 C146 152 178 151 216 132 C229 126 242 129 248 137 C225 156 201 168 176 180 C132 202 114 226 101 270 L-10 270Z" fill="url(#path)"/>
+<path d="M-5 256 C40 206 66 190 113 173" fill="none" stroke="#DDF8EA" stroke-width="5" stroke-linecap="round" opacity=".85"/>
+</g></svg>
+    <text x="320" y="205" font-family="Inter Display, Inter, Arial, sans-serif" font-size="174" font-weight="750" letter-spacing="-9" fill="#17202D">roomee</text>
+    <circle cx="1000" cy="194" r="14" fill="#83C9B6"/>
+    
+    </svg>
