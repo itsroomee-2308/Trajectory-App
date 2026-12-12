@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import type { Analysis } from "@/lib/engine/analyze";
-import type { Bullet, Narrative } from "@/lib/ai/narrative";
+import type { Forecast, Narrative } from "@/lib/ai/narrative";
 import { AREA_LABEL, type AreaId, type Band } from "@/lib/engine/score";
 import { LIBRARY, formatDataValue } from "@/lib/data/library";
 import { inr } from "@/lib/engine/util";
 import { LifeRadar, TwoFutures } from "./Charts";
 
+type Writer = { source: string; model?: string; reason?: string };
 const AREAS: AreaId[] = ["career", "finance", "health", "mind", "relationships", "purpose"];
 
 const bandStyle: Record<Band, { chip: string; label: string }> = {
@@ -15,6 +16,8 @@ const bandStyle: Record<Band, { chip: string; label: string }> = {
   amber: { chip: "bg-amber-soft text-amber-700", label: "Watch" },
   red: { chip: "bg-red-soft text-red-700", label: "Needs change" },
 };
+
+const has = (s?: string | string[]) => (Array.isArray(s) ? s.filter(Boolean).length > 0 : !!s && s.trim().length > 0);
 
 function Card({ children, className = "", tone = "bg-white border-navy/5" }: { children: React.ReactNode; className?: string; tone?: string }) {
   return <div className={`avoid-break rounded-3xl border p-6 shadow-[0_1px_0_rgba(23,32,45,0.04)] ${tone} ${className}`}>{children}</div>;
@@ -30,70 +33,101 @@ function SectionTitle({ kicker, title, intro }: { kicker?: string; title: string
   );
 }
 
-function DataSays({ ids }: { ids: string[] }) {
-  const points = ids.map((id) => LIBRARY[id]).filter(Boolean);
-  if (!points.length) return null;
+function Chance({ text, tone = "coral" }: { text: string; tone?: "coral" | "teal" }) {
+  if (!has(text)) return null;
+  return <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold ${tone === "coral" ? "bg-[#fbe9e4] text-[#a14a37]" : "bg-mint text-teal-800"}`}>{text}</span>;
+}
+
+function Bullets({ items, className = "" }: { items: string[]; className?: string }) {
+  if (!has(items)) return null;
   return (
-    <div className="mt-3 rounded-2xl bg-sky/60 px-4 py-3 text-sm text-navy-700">
-      <span className="font-semibold text-navy">Data says: </span>
-      {points.map((d, i) => {
-        const v = formatDataValue(d);
-        return (
-          <span key={d.id}>
-            {i > 0 && " · "}
-            {d.label}
-            {v && `: ${v}`} (
-            {d.url ? (
-              <a href={d.url} target="_blank" rel="noopener noreferrer" className="underline decoration-teal-600 underline-offset-2 hover:text-navy">
-                {d.source}
-              </a>
-            ) : (
-              d.source
-            )}
-            , {d.asOf})
-          </span>
-        );
-      })}
-    </div>
+    <ul className={`list-disc space-y-1.5 pl-5 ${className}`}>
+      {items.filter(Boolean).map((x, i) => (
+        <li key={i}>{x}</li>
+      ))}
+    </ul>
   );
 }
 
-function ForecastList({ items }: { items: Bullet[] }) {
+function ForecastList({ items }: { items: Forecast[] }) {
   return (
     <div className="grid gap-4">
       {items.map((b, i) => (
         <Card key={i}>
-          <h4 className="text-lg font-bold">{b.title}</h4>
+          <div className="flex items-start justify-between gap-3">
+            <h4 className="text-lg font-bold">{b.title}</h4>
+            <Chance text={b.chance} />
+          </div>
           <p className="mt-2 leading-relaxed">{b.forecast}</p>
-          <p className="mt-2 text-sm italic text-navy-500">{b.because}</p>
-          <DataSays ids={b.dataIds} />
+          {has(b.because) && <p className="mt-2 text-sm italic text-navy-500">{b.because}</p>}
+          {has(b.dataSays) && (
+            <p className="mt-3 rounded-2xl bg-sky/60 px-4 py-3 text-sm text-navy-700">
+              <span className="font-semibold text-navy">Data says: </span>
+              {b.dataSays}
+            </p>
+          )}
         </Card>
       ))}
     </div>
   );
 }
 
-export function Report({ analysis: a, narrative: n, writer, sample = false }: { analysis: Analysis; narrative: Narrative; writer?: { source: string }; sample?: boolean }) {
+function DeepDive({ title, rows }: { title: string; rows: [string, string | string[]][] }) {
+  const shown = rows.filter(([, v]) => has(v));
+  if (!shown.length) return null;
+  return (
+    <Card>
+      <h3 className="text-xl font-extrabold">{title}</h3>
+      <div className="mt-4 grid gap-5">
+        {shown.map(([label, v]) => (
+          <div key={label}>
+            <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">{label}</p>
+            {Array.isArray(v) ? <Bullets items={v} className="mt-2 text-navy-700" /> : <p className="mt-1.5 leading-relaxed text-navy-700">{v}</p>}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+const REASON: Record<string, string> = {
+  quota: "Roomee's AI has reached its free daily limit, so this is the basic version built from our calculations. Try again tomorrow for your full AI-written report.",
+  timeout: "The AI took too long to respond, so this is the basic version built from our calculations. Please try again in a few minutes.",
+  unavailable: "The AI service is busy right now, so this is the basic version built from our calculations. Please try again in a few minutes.",
+  no_key: "The AI isn't connected yet (GEMINI_API_KEY is not set), so this is the basic version built from our calculations.",
+  other: "The AI couldn't write your report this time, so this is the basic version built from our calculations. Please try again.",
+};
+
+export function Report({ analysis: a, narrative: n, writer, sample = false }: { analysis: Analysis; narrative: Narrative; writer?: Writer; sample?: boolean }) {
   const name = a.person.firstName;
-  const sourceIds = Array.from(new Set([...a.dataIds, ...n.shortTerm.concat(n.midTerm, n.longTerm).flatMap((b) => b.dataIds)]));
-  const published = sourceIds.map((id) => LIBRARY[id]).filter((d) => d && d.kind === "published");
+  const isAi = writer?.source === "gemini" || sample;
+  const published = a.dataIds.map((id) => LIBRARY[id]).filter((d) => d && d.kind === "published");
   const assumptions = Object.values(LIBRARY).filter((d) => d.kind === "assumption");
+  const t = n.realisticTimeline;
 
   return (
     <article className="mx-auto w-full max-w-4xl px-5 pb-20 pt-8">
       {sample && (
         <p className="no-print mb-6 rounded-2xl bg-lavender px-4 py-3 text-sm">
-          <strong>Sample report.</strong> This is a made-up person, written with Roomee&apos;s built-in template. Your own report is written for you by AI from your answers.
+          <strong>Sample report for a made-up person.</strong> It shows the depth and style of a Roomee report. Yours is written by AI from your own answers.
+        </p>
+      )}
+      {!isAi && (
+        <p className="no-print mb-6 rounded-2xl bg-amber-soft px-4 py-3 text-sm text-amber-700">
+          <strong>Basic report. </strong>
+          {REASON[writer?.reason ?? "other"] ?? REASON.other}
         </p>
       )}
 
       {/* ── Header ───────────────────────────────────────────── */}
       <header className="rounded-[2rem] bg-navy p-8 text-white sm:p-10">
-        <p className="text-sm text-teal">{name ? `${name}'s` : "Your"} Life Trajectory Report · {new Date(a.generatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</p>
-        <h1 className="mt-3 text-4xl font-extrabold leading-tight sm:text-5xl">{a.trajectory.primary}</h1>
-        {a.trajectory.secondary.length > 0 && (
+        <p className="text-sm text-teal">
+          {name ? `${name}'s` : "Your"} Life Trajectory Report · {new Date(a.generatedAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}
+        </p>
+        <h1 className="mt-3 text-4xl font-extrabold leading-tight sm:text-5xl">{n.trajectoryTitle || a.trajectory.primary}</h1>
+        {has(n.secondaryInfluences) && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {a.trajectory.secondary.map((s) => (
+            {n.secondaryInfluences.filter((s) => s && s !== "—").map((s) => (
               <span key={s} className="rounded-full bg-white/10 px-3 py-1 text-sm">
                 {s}
               </span>
@@ -106,7 +140,7 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
       </header>
 
       {/* ── Part A ───────────────────────────────────────────── */}
-      <SectionTitle kicker="Part A" title="Where you stand today" intro={`Scored 0–100 from your answers. Compared against: ${a.person.cohort}.`} />
+      <SectionTitle kicker="Part A" title="Where you stand today" intro={`Scored 0–100 from your answers, compared with ${a.person.cohort}.`} />
       <div className="grid gap-4 md:grid-cols-[1.1fr_1fr]">
         <Card>
           <LifeRadar data={AREAS.map((k) => ({ area: AREA_LABEL[k], score: a.scores[k] }))} />
@@ -121,16 +155,47 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
           ))}
         </div>
       </div>
-      <div className="mt-4 grid gap-4 md:grid-cols-2">
-        {AREAS.map((k) => (
-          <Card key={k}>
-            <h3 className="font-bold">{AREA_LABEL[k]}</h3>
-            <p className="mt-2 leading-relaxed text-navy-700">{n.currentState[k]}</p>
-          </Card>
-        ))}
+
+      <div className="mt-4 grid gap-4">
+        {AREAS.map((k) => {
+          const x = n.areas[k];
+          return (
+            <Card key={k}>
+              <div className="flex items-center justify-between gap-3">
+                <h3 className="text-xl font-extrabold">{AREA_LABEL[k]}</h3>
+                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${bandStyle[a.bands[k]].chip}`}>
+                  {a.scores[k]}/100 · {bandStyle[a.bands[k]].label}
+                </span>
+              </div>
+              {has(x.verdict) && <p className="mt-3 text-lg font-semibold leading-snug">{x.verdict}</p>}
+              {has(x.analysis) && <p className="mt-2 leading-relaxed text-navy-700">{x.analysis}</p>}
+              {has(x.versusPeers) && (
+                <p className="mt-3 rounded-2xl bg-sky/60 px-4 py-3 text-sm text-navy-700">
+                  <span className="font-semibold text-navy">Versus people like you: </span>
+                  {x.versusPeers}
+                </p>
+              )}
+              {(has(x.strengths) || has(x.risks)) && (
+                <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                  {has(x.strengths) && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">Working for you</p>
+                      <Bullets items={x.strengths} className="mt-2 text-sm text-navy-700" />
+                    </div>
+                  )}
+                  {has(x.risks) && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#a14a37]">Building up against you</p>
+                      <Bullets items={x.risks} className="mt-2 text-sm text-navy-700" />
+                    </div>
+                  )}
+                </div>
+              )}
+            </Card>
+          );
+        })}
       </div>
 
-      {/* Money snapshot */}
       <Card className="mt-4">
         <h3 className="font-bold">Your money, in numbers</h3>
         <dl className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -169,7 +234,7 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
         </Card>
         <Card>
           <h4 className="font-bold">Best case without change</h4>
-          <p className="mt-2 text-navy-700">{n.bestCase}</p>
+          <p className="mt-2 text-navy-700">{n.bestCaseWithoutChange}</p>
         </Card>
       </div>
 
@@ -181,38 +246,72 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
               <th className="px-4 py-3 font-semibold">Outcome</th>
               <th className="px-4 py-3 font-semibold">If nothing changes</th>
               <th className="px-4 py-3 font-semibold">On the roadmap</th>
-              <th className="px-4 py-3 font-semibold">Main driver</th>
-              <th className="px-4 py-3 font-semibold">How</th>
+              <th className="px-4 py-3 font-semibold">Why</th>
             </tr>
           </thead>
           <tbody>
-            {a.odds.map((o) => (
-              <tr key={o.id} className="border-t border-navy/5 align-top">
+            {n.probabilities.map((o, i) => (
+              <tr key={i} className="border-t border-navy/5 align-top">
                 <td className="px-4 py-3 font-medium">{o.outcome}</td>
-                <td className="px-4 py-3 font-bold text-[#a14a37]">{o.noChange}</td>
-                <td className="px-4 py-3 font-bold text-teal-700">{o.roadmap}</td>
-                <td className="px-4 py-3 text-navy-700">{o.driver}</td>
-                <td className="px-4 py-3 text-navy-500">{o.basis}</td>
+                <td className="px-4 py-3 font-bold text-[#a14a37]">{o.ifNothingChanges}</td>
+                <td className="px-4 py-3 font-bold text-teal-700">{o.withTheRoadmap}</td>
+                <td className="px-4 py-3 text-navy-700">{o.why}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-xs text-navy-500">
-        Percentages come from 4,000 simulated futures of your own money. Likelihood bands come from a risk model built on your answers. See &ldquo;How we calculated this&rdquo; below.
-      </p>
+      <p className="mt-2 text-xs text-navy-500">Money odds come from 4,000 simulations of your finances. Other odds are estimates based on your answers and public data.</p>
 
       {/* ── Part C ───────────────────────────────────────────── */}
       <div className="print-break" />
       <SectionTitle kicker="Part C" title="The way out" />
       <Card tone="border-navy bg-navy text-white">
-        <h3 className="font-bold text-teal">Three hard truths</h3>
+        <h3 className="font-bold text-teal">Hard truths</h3>
         <ol className="mt-3 list-decimal space-y-2 pl-5">
-          {n.hardTruths.map((t, i) => (
-            <li key={i}>{t}</li>
+          {n.hardTruths.map((x, i) => (
+            <li key={i}>{x}</li>
           ))}
         </ol>
       </Card>
+
+      <div className="mt-6 grid gap-4">
+        <DeepDive
+          title="Your career"
+          rows={[
+            ["Where your role is heading", n.careerDeepDive.roleOutlook],
+            ["What people like you earn", n.careerDeepDive.payBenchmark],
+            ["Skills to add, in order", n.careerDeepDive.skillsToAdd],
+            ["Roles you could move into", n.careerDeepDive.targetRoles],
+          ]}
+        />
+        <DeepDive
+          title="Your money plan"
+          rows={[
+            ["Debt", n.moneyDeepDive.debtPlan],
+            ["Emergency fund", n.moneyDeepDive.savingsPlan],
+            ["Investing", n.moneyDeepDive.investingPlan],
+            ["A monthly budget for you", n.moneyDeepDive.monthlyBudget],
+          ]}
+        />
+        <DeepDive
+          title="Your health"
+          rows={[
+            ["Your main risks", n.healthDeepDive.keyRisks],
+            ["What the evidence says", n.healthDeepDive.conditionNotes],
+            ["Daily habits to build", n.healthDeepDive.dailyHabits],
+            ["Check-ups and specialists", n.healthDeepDive.checkups],
+          ]}
+        />
+        <DeepDive
+          title="Mind, relationships and purpose"
+          rows={[
+            ["Your mind", n.mindAndRelationships.mind],
+            ["Your relationships", n.mindAndRelationships.relationships],
+            ["Your purpose", n.mindAndRelationships.purpose],
+          ]}
+        />
+      </div>
 
       <h3 className="mb-3 mt-10 text-lg font-bold">Your roadmap{a.person.fiveYears ? " to your 5-year goal" : ""}</h3>
       {a.person.fiveYears && <p className="mb-4 rounded-2xl bg-mint px-4 py-3 text-sm italic">&ldquo;{a.person.fiveYears}&rdquo;</p>}
@@ -221,28 +320,56 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
           <li key={i} className="avoid-break relative">
             <span className="absolute -left-[33px] top-6 grid h-4 w-4 place-items-center rounded-full border-2 border-white bg-teal-600" aria-hidden />
             <Card>
-              <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">
-                Phase {i + 1} · {p.timeframe}
-              </p>
-              <h4 className="mt-1 text-lg font-bold">{p.name}</h4>
-              <p className="mt-1 text-navy-500">{p.focus}</p>
-              <ul className="mt-3 list-disc space-y-1 pl-5">
-                {p.actions.map((x, j) => (
-                  <li key={j}>{x}</li>
-                ))}
-              </ul>
-              <p className="mt-3 text-sm font-semibold text-teal-800">→ {p.outcome}</p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">
+                    Phase {i + 1} · {p.timeframe}
+                  </p>
+                  <h4 className="mt-1 text-lg font-bold">{p.name}</h4>
+                </div>
+                <Chance text={p.chanceOfSuccess ? `${p.chanceOfSuccess} chance` : ""} tone="teal" />
+              </div>
+              {has(p.goal) && <p className="mt-1 text-navy-500">{p.goal}</p>}
+              <Bullets items={p.actions} className="mt-3" />
+              {has(p.milestones) && (
+                <div className="mt-3">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">Milestones</p>
+                  <Bullets items={p.milestones} className="mt-1 text-sm text-navy-700" />
+                </div>
+              )}
+              {has(p.whatCouldDerailIt) && <p className="mt-3 text-sm text-[#a14a37]">What could derail it: {p.whatCouldDerailIt}</p>}
             </Card>
           </li>
         ))}
       </ol>
+
+      {(has(t.oneYear) || has(t.fiveYears)) && (
+        <>
+          <h3 className="mb-3 mt-10 text-lg font-bold">Realistic timeline and chances</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[
+              ["1 year", t.oneYear],
+              ["2–3 years", t.twoToThreeYears],
+              ["5 years", t.fiveYears],
+              ["7–10 years", t.sevenToTenYears],
+            ]
+              .filter(([, v]) => has(v))
+              .map(([k, v]) => (
+                <Card key={k}>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-teal-700">{k}</p>
+                  <p className="mt-1.5 text-navy-700">{v}</p>
+                </Card>
+              ))}
+          </div>
+        </>
+      )}
 
       <h3 className="mb-3 mt-10 text-lg font-bold">Two futures: your median net worth</h3>
       <Card>
         <TwoFutures noChange={a.sims.noChange.netWorthMedian} roadmap={a.sims.roadmap.netWorthMedian} />
       </Card>
 
-      <h3 className="mb-3 mt-10 text-lg font-bold">What would move your odds most</h3>
+      <h3 className="mb-3 mt-10 text-lg font-bold">Money moves that change your odds most</h3>
       <div className="grid gap-3">
         {a.levers.map((l) => (
           <Card key={l.id}>
@@ -253,26 +380,40 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
         ))}
       </div>
 
+      {has(n.keyTakeaways) && (
+        <Card className="mt-10" tone="border-teal/40 bg-mint">
+          <h3 className="font-bold">Key takeaways</h3>
+          <Bullets items={n.keyTakeaways} className="mt-3" />
+        </Card>
+      )}
+
       <p className="mt-12 text-center font-display text-2xl font-extrabold leading-snug">{n.closing}</p>
 
       {/* ── Method & sources ─────────────────────────────────── */}
       <div className="print-break" />
-      <SectionTitle kicker="Transparency" title="How we calculated this" />
+      <SectionTitle kicker="Transparency" title="How we built this report" />
       <Card>
         <h3 className="font-bold">The money simulation</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-navy-700">
-          {a.assumptions.map((s) => (
-            <li key={s}>{s}</li>
-          ))}
-        </ul>
-        <h3 className="mt-5 font-bold">Public data used in this report</h3>
+        <Bullets items={a.assumptions} className="mt-2 text-sm text-navy-700" />
+        {has(n.sourcesReferred) && (
+          <>
+            <h3 className="mt-5 font-bold">Public sources the AI drew on</h3>
+            <Bullets items={n.sourcesReferred} className="mt-2 text-sm text-navy-700" />
+          </>
+        )}
+        <h3 className="mt-5 font-bold">Verified figures in Roomee&apos;s data library</h3>
         <ul className="mt-2 space-y-1 text-sm text-navy-700">
           {published.map((d) => {
             const v = formatDataValue(d);
             return (
               <li key={d.id}>
                 {d.label}
-                {v && <>: <strong>{v}</strong></>} —{" "}
+                {v && (
+                  <>
+                    : <strong>{v}</strong>
+                  </>
+                )}{" "}
+                —{" "}
                 {d.url ? (
                   <a className="underline decoration-teal-600 underline-offset-2" href={d.url} target="_blank" rel="noopener noreferrer">
                     {d.source}
@@ -286,15 +427,11 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
           })}
         </ul>
         <h3 className="mt-5 font-bold">Roomee&apos;s own assumptions</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-navy-700">
-          {assumptions.map((d) => (
-            <li key={d.id}>
-              {d.label}: <strong>{formatDataValue(d)}</strong>
-            </li>
-          ))}
-        </ul>
+        <Bullets items={assumptions.map((d) => `${d.label}: ${formatDataValue(d)}`)} className="mt-2 text-sm text-navy-700" />
         <p className="mt-5 text-xs text-navy-500">
-          {writer?.source === "gemini" ? "Report text written by Google Gemini from Roomee's analysis and checked automatically: every number in it must come from the analysis." : "Report text built from Roomee's templates."}{" "}
+          {isAi
+            ? `Scores, money simulation and money odds are calculated by Roomee. The written analysis, other odds and public-data references are by Google Gemini${writer?.model ? ` (${writer.model})` : ""}; AI can make mistakes, so check anything important.`
+            : "This basic report is built from Roomee's calculations and templates."}{" "}
           Health points describe risk, not a diagnosis — confirm with your doctor. Money points are general strategies, not investment advice.
         </p>
       </Card>

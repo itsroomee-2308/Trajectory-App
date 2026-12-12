@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ALL_QUESTIONS, type Answers } from "@/lib/questions";
 import { buildReport } from "@/lib/report";
 
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 // Best-effort rate limit per IP (resets when the server restarts). Protects the Gemini key from abuse.
 const hits = new Map<string, number[]>();

@@ -7,7 +7,7 @@ import { Report } from "@/components/Report";
 import type { Analysis } from "@/lib/engine/analyze";
 import type { Narrative } from "@/lib/ai/narrative";
 
-type Stored = { kind: "report"; analysis: Analysis; narrative: Narrative; writer: { source: string } };
+type Stored = { kind: "report"; analysis: Analysis; narrative: Narrative; writer: { source: string; model?: string; reason?: string } };
 const REPORT_KEY = "roomee-report-v1";
 
 export default function ReportPage() {

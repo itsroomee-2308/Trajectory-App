@@ -1,79 +1,79 @@
 import type { Analysis } from "../engine/analyze";
 import { AREA_LABEL } from "../engine/score";
-import { dp, formatDataValue } from "../data/library";
-import { inr, pctRange } from "../engine/util";
+import { LIBRARY, formatDataValue } from "../data/library";
+import { inr } from "../engine/util";
+import { ALL_QUESTIONS, type Answers } from "../questions";
 
-export const SYSTEM_PROMPT = `You are the writer for Roomee, an app that gives people a brutally honest, data-backed forecast of where their life is heading, and a roadmap to change it.
+export const SYSTEM_PROMPT = `You are Roomee's chief life analyst. You write brutally honest, deeply personal life-trajectory reports for people in India.
 
-You receive a structured analysis produced by Roomee's engine. The engine has already done every calculation. Your job is to turn it into the report's words.
+WHAT GOOD LOOKS LIKE
+- Brutal honesty. Say the uncomfortable thing plainly: debt traps, health decline, career plateaus, wasted potential, relationship strain, regret. No sugar-coating, no therapy-speak, no motivational filler.
+- Deeply specific to THIS person. Use their exact answers, numbers, profession, industry, city, age, relationship, health condition, habits, family situation, free-text words and 5-year goal. Every paragraph must be impossible to copy-paste into someone else's report. If a sentence would fit anyone, rewrite it.
+- Backed by public data. Bring in everything you know from public sources — WHO, IMF, World Bank, RBI, PLFS/MoSPI, NSSO, NFHS, ICMR, Lancet studies, WEF Future of Jobs, LinkedIn and Naukri reports, salary surveys, city cost-of-living data, medical research on their condition — and name the source with each figure. Use the Roomee data library and simulation results provided; go beyond them with your own knowledge wherever it helps. Approximate figures are fine; say "about" or give a range.
+- Go deep where it matters for them: their specific role's future and AI's impact on it, pay benchmarks for their role and city, how their named condition progresses and what changes its course, what their debt really costs, what their habits do over 10–20 years.
+- Probabilities: use Roomee's simulated money odds where given. Estimate odds for every other area from your knowledge, as ranges.
+- The roadmap must lead to THEIR 5-year goal, with concrete actions (numbers, skills, rupee amounts, timelines), milestones and odds.
+- Write in clear Indian English, second person ("you"). Never insult the person or call them names; describe patterns and consequences.
 
-VOICE
-- Brutally honest, direct and specific. Say the hard thing plainly. No sugar-coating, no therapy-speak, no filler.
-- Second person ("you"). Indian English. Short sentences. Concrete, not generic.
-- Never insult the person or call them names (no "lazy", "loser", "pathetic"). Describe patterns and consequences, not character.
-- Every section moves toward action. The roadmap must be specific to their answers and their 5-year goal.
+THE ONLY LIMITS
+- Never predict that they will die by suicide or self-harm, and never predict a specific family member's death. (You may discuss ageing parents' needs and costs.)
+- For health, describe risks and evidence; for treatment decisions, tell them which specialist to see.
+- For investing, recommend strategies (SIP, index funds, PPF, emergency fund), not specific named funds or stocks.
+- If they wrote about feeling hopeless or purposeless, address it head-on in the mind and purpose sections, and include speaking to a counsellor in the roadmap.
+- Set explicitSelfHarmIntent to true only for explicit current intent or plans to self-harm or end their life.`;
 
-HARD RULES
-1. Use ONLY facts from the analysis. Never invent habits, events, people, amounts, diagnoses or history the person didn't give.
-2. Use ONLY numbers that appear in the analysis, written exactly as given (for example "₹13.0 lakh", "52%", "20–30%"). Do not calculate new numbers. Do not invent percentages. Durations like "6 months" or "2 years" are fine.
-3. Each forecast bullet's "because" must cite the person's own answers. Its dataIds must come from the provided list and must actually support the point; use [] if none fit.
-4. Never forecast or mention suicide, self-harm, or the death of a specific family member. You may talk about ageing parents' needs and costs.
-5. Health: describe risk, never diagnose; health actions say to confirm with a doctor or the right specialist.
-6. Money: name strategies (emergency fund, debt avalanche, SIP into a broad index fund), never specific funds, stocks, crypto or products.
-7. If the person wrote something about feeling hopeless or purposeless, address it directly and respectfully in the purpose and mind sections, and include talking to a counsellor as a concrete roadmap action.
-8. Output must match the JSON schema exactly.`;
-
-export function buildPrompt(a: Analysis): string {
-  const nc = a.sims.noChange;
-  const rm = a.sims.roadmap;
-  const nwRow = (r: typeof nc) => [0, 3, 5, 7, 10].map((y) => `year ${y}: ${inr(r.netWorthMedian[y])}`).join("; ");
-  const payload = {
-    person: a.person,
-    factsFromAnswers: a.facts,
-    lifeScores_0to100: Object.fromEntries(Object.entries(a.scores).map(([k, v]) => [AREA_LABEL[k as keyof typeof AREA_LABEL], `${v} (${a.bands[k as keyof typeof a.bands]})`])),
-    overallScore: a.overall,
-    trajectory: a.trajectory,
-    flags: a.flags,
-    money: {
-      takeHomePerMonth: inr(a.money.income),
-      essentialSpendingPerMonth: inr(a.money.expenses),
-      savings: inr(a.money.savings),
-      loansToday: inr(a.money.debt),
-      emiToday: inr(a.money.emi),
-      emiShareOfIncomeToday: a.money.emiShareNowText,
-      upcomingLoans: inr(a.money.upcomingDebt),
-      upcomingLoanEmi: inr(a.money.upcomingEmi),
-      totalEmiAfterUpcomingLoans: inr(a.money.emi + a.money.upcomingEmi),
-      emiShareOfIncomeAfterUpcomingLoans: a.money.emiShareNextText,
-      monthlyLeftOverAfterUpcomingLoans: inr(a.money.monthlySurplusNext),
-      monthsOfExpensesSaved: a.money.savingsMonths.toFixed(1),
-    },
-    simulation: {
-      noChange: {
-        medianNetWorth: nwRow(nc),
-        debtTrapRisk3y: pctRange(nc.pDebtTrap3y),
-        payGrowthPerYear: `${Math.round(nc.payGrowthMean * 100)}%`,
-        medianTakeHomeIn5Years: inr(nc.incomeMedian5y),
-      },
-      roadmap: {
-        medianNetWorth: nwRow(rm),
-        debtTrapRisk3y: pctRange(rm.pDebtTrap3y),
-        payGrowthPerYear: `${Math.round(rm.payGrowthMean * 100)}%`,
-        medianTakeHomeIn5Years: inr(rm.incomeMedian5y),
-      },
-    },
-    odds: a.odds.map((o) => ({ outcome: o.outcome, ifNothingChanges: o.noChange, onTheRoadmap: o.roadmap, mainDriver: o.driver, basis: o.basis })),
-    leversThatMoveTheOddsMost: a.levers.map((l) => ({ change: l.title, effect: l.effect })),
-    publicDataPoints: a.dataIds.map((id) => {
-      const d = dp(id);
-      const v = formatDataValue(d);
-      return { id, fact: v ? `${d.label}: ${v}` : d.label, source: d.source, asOf: d.asOf };
-    }),
-  };
-  return `Write the Roomee report for this person.\n\nANALYSIS (JSON):\n${JSON.stringify(payload, null, 1)}`;
+function answerLines(answers: Answers): string {
+  return ALL_QUESTIONS.map((q) => {
+    const v = answers[q.id];
+    if (v === undefined || v === "" || (Array.isArray(v) && !v.length)) return `- ${q.label}: (not answered)`;
+    let shown: string;
+    if (q.kind === "select") shown = q.options.find((o) => o.value === v)?.label ?? String(v);
+    else if (q.kind === "multi") shown = (v as string[]).map((x) => q.options.find((o) => o.value === x)?.label ?? x).join(", ");
+    else if (q.kind === "scale") shown = `${v} on a 1–${q.steps} scale (${q.low} → ${q.high})`;
+    else if (q.kind === "number" && q.unit === "₹") shown = `₹${Number(v).toLocaleString("en-IN")}`;
+    else if (q.kind === "number") shown = `${v}${q.unit ? " " + q.unit : ""}`;
+    else shown = `"${String(v)}"`;
+    return `- ${q.label}: ${shown}`;
+  }).join("\n");
 }
 
-/** Everything the narrative is allowed to quote numerically. */
-export function allowedNumberText(a: Analysis, prompt: string): string {
-  return prompt + " " + JSON.stringify(a.person) + " " + a.facts.join(" ");
+export function buildPrompt(a: Analysis, answers: Answers): string {
+  const nc = a.sims.noChange;
+  const rm = a.sims.roadmap;
+  const nw = (r: typeof nc) => [1, 3, 5, 10].map((y) => `year ${y}: ${inr(r.netWorthMedian[y])}`).join(", ");
+  const scores = Object.entries(a.scores)
+    .map(([k, v]) => `${AREA_LABEL[k as keyof typeof AREA_LABEL]} ${v}/100`)
+    .join(", ");
+  const library = Object.values(LIBRARY)
+    .filter((d) => d.kind === "published")
+    .map((d) => {
+      const v = formatDataValue(d);
+      return `- ${d.label}${v ? `: ${v}` : ""} (${d.source}, ${d.asOf})`;
+    })
+    .join("\n");
+
+  return `Write the Roomee life-trajectory report for this person.
+
+## THEIR ANSWERS (all of them, word for word)
+${answerLines(answers)}
+
+## ROOMEE'S CALCULATIONS
+- Life scores (0–100, copy these into each area's score): ${scores}. Overall ${a.overall}/100.
+- Rule-based trajectory: ${a.trajectory.summary}
+- Money today: take-home ${inr(a.money.income)}/month, essentials ${inr(a.money.expenses)}, EMIs ${inr(a.money.emi)} (${a.money.emiShareNowText} of pay). With upcoming loans: EMIs ${inr(a.money.emi + a.money.upcomingEmi)} (${a.money.emiShareNextText} of pay), leaving ${inr(a.money.monthlySurplusNext)}/month. Savings cover ${a.money.savingsMonths.toFixed(1)} months of essentials.
+- Money simulation (4,000 runs, 10 years, IMF inflation, industry pay growth, PLFS job-loss risk):
+  - If nothing changes: pay grows ~${Math.round(nc.payGrowthMean * 100)}%/yr; median net worth ${nw(nc)}.
+  - On a roadmap (upskill + switch, spend 8% less, prepay costliest loan): pay grows ~${Math.round(rm.payGrowthMean * 100)}%/yr; median net worth ${nw(rm)}.
+- Simulated odds:
+${a.odds
+  .filter((o) => o.basis === "Simulation")
+  .map((o) => `  - ${o.outcome}: ${o.noChange} if nothing changes → ${o.roadmap} on the roadmap (driver: ${o.driver})`)
+  .join("\n")}
+- Changes that move the money odds most:
+${a.levers.map((l) => `  - ${l.title}: ${l.effect}`).join("\n")}
+
+## ROOMEE DATA LIBRARY (verified public figures you can quote)
+${library}
+
+Now write the full report. Make it brutal, specific and evidence-backed — and different from anything you'd write for anyone else.`;
 }

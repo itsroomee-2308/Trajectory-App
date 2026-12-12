@@ -10,9 +10,12 @@ export const REPORT_KEY = "roomee-report-v1";
 const LOADING = [
   "Matching you to people like you in national data…",
   "Running 4,000 simulations of your money…",
-  "Checking IMF, RBI, PLFS and WHO figures…",
+  "Checking IMF, RBI, PLFS and salary-survey figures…",
   "Working out your odds…",
+  "Our AI is analysing your career, money, health and mind…",
   "Writing your report — straight talk, no sugar-coating…",
+  "Going deep on your roadmap…",
+  "Almost there — detailed reports take a minute or two…",
 ];
 
 function isEmpty(v: unknown) {
@@ -45,7 +48,7 @@ export default function Assessment() {
 
   useEffect(() => {
     if (!submitting) return;
-    const t = setInterval(() => setLoadingIdx((i) => Math.min(i + 1, LOADING.length - 1)), 4500);
+    const t = setInterval(() => setLoadingIdx((i) => Math.min(i + 1, LOADING.length - 1)), 9000);
     return () => clearInterval(t);
   }, [submitting]);
 
@@ -98,7 +101,7 @@ export default function Assessment() {
         <div className="h-14 w-14 animate-spin rounded-full border-4 border-mint border-t-teal-600" aria-hidden />
         <h1 className="mt-8 text-2xl font-extrabold">Building your forecast</h1>
         <p className="mt-3 text-navy-500">{LOADING[loadingIdx]}</p>
-        <p className="mt-8 text-xs text-navy-300">This usually takes 20–60 seconds. Please keep this page open.</p>
+        <p className="mt-8 text-xs text-navy-300">This usually takes 1–2 minutes. Please keep this page open.</p>
       </div>
     );
   }

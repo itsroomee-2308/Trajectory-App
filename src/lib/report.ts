@@ -1,57 +1,57 @@
 import "server-only";
 import { analyze, type Analysis } from "./engine/analyze";
-import { generateJson, geminiConfigured } from "./ai/gemini";
-import { buildPrompt, SYSTEM_PROMPT, allowedNumberText } from "./ai/prompt";
-import { narrativeSchema, type Narrative } from "./ai/narrative";
-import { validateNarrative } from "./ai/validate";
+import { generateJson, geminiConfigured, GeminiError } from "./ai/gemini";
+import { buildPrompt, SYSTEM_PROMPT } from "./ai/prompt";
+import { NARRATIVE_SCHEMA, type Narrative } from "./ai/narrative";
 import { fallbackNarrative } from "./ai/fallback";
-import { crisisCheck } from "./ai/crisis";
+import { keywordCrisis } from "./ai/crisis";
 import type { Answers } from "./questions";
 
-export type ReportResult =
-  | { kind: "crisis" }
-  | { kind: "report"; analysis: Analysis; narrative: Narrative; writer: { source: "gemini" | "template"; model?: string; note?: string } };
+export type Writer = { source: "gemini" | "template"; model?: string; reason?: "no_key" | "quota" | "timeout" | "unavailable" | "other" };
+export type ReportResult = { kind: "crisis" } | { kind: "report"; analysis: Analysis; narrative: Narrative; writer: Writer };
 
 export async function buildReport(answers: Answers): Promise<ReportResult> {
   const freeText = ["fiveYears", "anythingElse", "condition"].map((k) => String(answers[k] ?? ""));
-  const analysis = analyze(answers);
+  if (keywordCrisis(freeText)) return { kind: "crisis" };
 
-  // Run the crisis screen and the writer in parallel to keep the wait short.
-  const crisisP = crisisCheck(freeText);
-  const writerP = writeNarrative(analysis);
-  const crisis = await crisisP;
-  if (crisis.crisis) return { kind: "crisis" };
-  const writer = await writerP;
-  return { kind: "report", analysis, ...writer };
+  const analysis = analyze(answers);
+  if (!geminiConfigured()) return { kind: "report", analysis, narrative: fallbackNarrative(analysis), writer: { source: "template", reason: "no_key" } };
+
+  try {
+    // One Gemini call per report keeps Roomee inside the free tier's daily limits.
+    const { data, model } = await generateJson<Narrative>({
+      system: SYSTEM_PROMPT,
+      prompt: buildPrompt(analysis, answers),
+      schema: NARRATIVE_SCHEMA,
+      effort: "medium",
+      temperature: 1,
+      maxOutputTokens: 32_000,
+      timeoutMs: 170_000,
+    });
+    if (data.explicitSelfHarmIntent) return { kind: "crisis" };
+    return { kind: "report", analysis, narrative: tidy(data, analysis), writer: { source: "gemini", model } };
+  } catch (err) {
+    const reason = err instanceof GeminiError ? err.kind : "other";
+    console.warn("[roomee] using basic report:", String((err as Error)?.message ?? err));
+    return { kind: "report", analysis, narrative: fallbackNarrative(analysis), writer: { source: "template", reason } };
+  }
 }
 
-async function writeNarrative(analysis: Analysis): Promise<{ narrative: Narrative; writer: { source: "gemini" | "template"; model?: string; note?: string } }> {
-  if (!geminiConfigured()) {
-    return { narrative: fallbackNarrative(analysis), writer: { source: "template", note: "GEMINI_API_KEY is not set" } };
+/** Fills any gaps so the page never breaks, without changing what Gemini wrote. */
+function tidy(n: Narrative, a: Analysis): Narrative {
+  const fb = fallbackNarrative(a);
+  const out = { ...fb, ...n } as Narrative;
+  out.areas = { ...fb.areas, ...(n.areas ?? {}) };
+  for (const k of Object.keys(out.areas) as (keyof Narrative["areas"])[]) {
+    out.areas[k] = { ...fb.areas[k], ...out.areas[k], score: a.scores[k] };
   }
-  const prompt = buildPrompt(analysis);
-  const allowed = allowedNumberText(analysis, prompt);
-  const schema = narrativeSchema(analysis.dataIds);
-  let feedback = "";
-  let lastNote = "";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const { data, model } = await generateJson<Narrative>({
-        system: SYSTEM_PROMPT,
-        prompt: feedback ? `${prompt}\n\nYOUR PREVIOUS DRAFT BROKE THESE RULES — fix them:\n${feedback}` : prompt,
-        schema,
-        effort: "low",
-        temperature: 0.7,
-      });
-      const check = validateNarrative(data, allowed, analysis.dataIds);
-      if (check.ok) return { narrative: data, writer: { source: "gemini", model } };
-      feedback = check.issues.map((i) => `- ${i}`).join("\n");
-      lastNote = `Validator: ${check.issues.join(" ")}`;
-    } catch (err) {
-      lastNote = `Gemini error: ${String((err as Error)?.message ?? err).slice(0, 300)}`;
-      break;
-    }
+  out.careerDeepDive = { ...fb.careerDeepDive, ...(n.careerDeepDive ?? {}) };
+  out.moneyDeepDive = { ...fb.moneyDeepDive, ...(n.moneyDeepDive ?? {}) };
+  out.healthDeepDive = { ...fb.healthDeepDive, ...(n.healthDeepDive ?? {}) };
+  out.mindAndRelationships = { ...fb.mindAndRelationships, ...(n.mindAndRelationships ?? {}) };
+  out.realisticTimeline = { ...fb.realisticTimeline, ...(n.realisticTimeline ?? {}) };
+  for (const key of ["secondaryInfluences", "shortTerm", "midTerm", "longTerm", "probabilities", "hardTruths", "roadmap", "keyTakeaways", "sourcesReferred"] as const) {
+    if (!Array.isArray(out[key]) || !(out[key] as unknown[]).length) (out as Record<string, unknown>)[key] = fb[key];
   }
-  console.warn("[roomee] using template report:", lastNote);
-  return { narrative: fallbackNarrative(analysis), writer: { source: "template", note: lastNote } };
+  return out;
 }

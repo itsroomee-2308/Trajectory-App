@@ -3,8 +3,8 @@
 Roomee gives people a brutally honest, data-backed forecast of where their life is heading — career, money, health, mind, relationships and purpose — and a roadmap to change it.
 
 - **No sign-up.** Answers and reports stay in the user's browser. Nothing is stored on the server.
-- **Numbers come from the engine, words come from the AI.** The engine scores the answers, compares them with public data and simulates the user's money 4,000 times. Google Gemini only writes the text, and a checker rejects any number Gemini makes up.
-- **Always works.** If Gemini is down or its draft fails the checker twice, Roomee uses its built-in template text instead.
+- **Engine + AI.** Roomee's engine scores the answers, compares them with public data and simulates the user's money 4,000 times. Google Gemini then gets every answer word for word plus those results and has a free hand to write a deep, brutal, personal report — using its own knowledge of public data, the person's role, city and health condition — with its own odds for every life area.
+- **One AI call per report**, so it fits Gemini's free tier. If the AI is unavailable (for example the free daily limit is used up), the user gets a clearly labelled basic report instead.
 
 ---
 
@@ -43,7 +43,7 @@ On Render's free plan the app goes to sleep after a while with no visitors, and 
 ### Optional settings (Vercel → Project → Settings → Environment Variables, or Render → roomee → Environment)
 | Name | What it does | Default |
 | --- | --- | --- |
-| `GEMINI_MODEL` | Which Gemini model writes the reports | `gemini-3.8-flash`, falling back to older models if unavailable |
+| `GEMINI_MODEL` | Which Gemini model writes the reports (comma-separated list allowed; the next is tried if one is out of quota) | `gemini-3.6-flash`, then `gemini-3.8-flash` |
 | `REPORTS_PER_HOUR_PER_IP` | Limits how many reports one person can make per hour (protects your API bill) | `6` |
 
 After changing a setting on Vercel, go to **Deployments → ⋯ → Redeploy**. On Render, saving the change redeploys for you.
@@ -64,9 +64,10 @@ Vercel → Project → **Settings → Domains** → add your domain and follow t
 | Trajectory, odds, levers, facts | `src/lib/engine/analyze.ts` |
 | Gemini client and model fallback | `src/lib/ai/gemini.ts` |
 | Report-writing instructions for Gemini | `src/lib/ai/prompt.ts` |
-| Number and safety checker | `src/lib/ai/validate.ts` |
-| Template text used when Gemini isn't available | `src/lib/ai/fallback.ts` |
-| Crisis check (explicit self-harm intent only) | `src/lib/ai/crisis.ts` |
+| The report structure Gemini fills in | `src/lib/ai/narrative.ts` |
+| Basic report used when Gemini isn't available | `src/lib/ai/fallback.ts` |
+| Crisis keywords (Gemini also flags explicit intent) | `src/lib/ai/crisis.ts` |
+| Sample report shown on /sample | `src/lib/sample-narrative.ts` |
 | Report page | `src/components/Report.tsx` |
 | Brand colours and fonts | `src/app/globals.css`, `public/brand/` |
 
@@ -85,14 +86,13 @@ npm run dev                  # open http://localhost:3000
 ### Checks
 ```bash
 npx tsx scripts/try-engine.ts       # runs the engine on three test personas
-npx tsx scripts/check-validator.ts  # proves the checker catches invented numbers and banned topics
 npm run lint && npm run build
 ```
 
 ### Safety rules built in
 - Every report ends with Tele-MANAS (14416).
 - Explicit self-harm or suicidal intent in free text → a support screen instead of a report (answers kept, nothing charged).
-- The report never forecasts suicide, self-harm or a family member's death; never diagnoses; never names specific investments.
+- Gemini is told never to forecast suicide, self-harm or a family member's death, to point to specialists for treatment, and to recommend investment strategies rather than named products. Nothing else is restricted.
 
 ### Before a public launch
 - Turn on Gemini billing (see Step 1).
