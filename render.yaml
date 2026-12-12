@@ -1,0 +1,21 @@
+# Render Blueprint for Roomee.
+# In Render: New → Blueprint → pick this repo. Render reads this file and sets everything up.
+services:
+  - type: web
+    name: roomee
+    runtime: node
+    plan: free # change to "starter" to avoid the free plan's sleep after inactivity
+    region: singapore # closest Render region to India
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NEXT_TELEMETRY_DISABLED
+        value: "1"
+      - key: GEMINI_API_KEY
+        sync: false # Render asks you to paste your Google AI Studio key when you create the Blueprint
+      - key: REPORTS_PER_HOUR_PER_IP
+        value: "6"

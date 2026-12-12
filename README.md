@@ -26,18 +26,27 @@ You need three free accounts: **GitHub** (where the code lives), **Google AI Stu
    - Name: `GEMINI_API_KEY` — Value: the key from Step 1.
 4. Click **Deploy**. After a minute or two you get a link like `trajectory-app.vercel.app`.
 
+### Or: deploy on Render instead of Vercel
+The repo includes a `render.yaml` file, so Render sets itself up:
+1. Go to **render.com** and sign up with GitHub.
+2. Click **New → Blueprint**, connect GitHub if asked, and pick **Trajectory-App**.
+3. Render shows a service called **roomee**. When it asks for `GEMINI_API_KEY`, paste your key from Step 1.
+4. Click **Apply** (or **Deploy Blueprint**). The first build takes a few minutes. Your link looks like `roomee.onrender.com` (Render may add a few characters if the name is taken).
+
+On Render's free plan the app goes to sleep after a while with no visitors, and the next visitor waits up to a minute while it wakes up. To avoid that, switch the service to a paid plan in Render → **roomee → Settings → Instance type**. Every push to GitHub redeploys automatically.
+
 ### Step 3 — Check it works
 - Open `your-link/api/health?test=1`. You should see `"gemini":"Working"`.
 - Open `your-link/sample` to see a sample report.
 - Take the assessment yourself. At the bottom of your report, under "How we calculated this", it should say the text was written by Google Gemini.
 
-### Optional settings (Vercel → Project → Settings → Environment Variables)
+### Optional settings (Vercel → Project → Settings → Environment Variables, or Render → roomee → Environment)
 | Name | What it does | Default |
 | --- | --- | --- |
 | `GEMINI_MODEL` | Which Gemini model writes the reports | `gemini-3.8-flash`, falling back to older models if unavailable |
 | `REPORTS_PER_HOUR_PER_IP` | Limits how many reports one person can make per hour (protects your API bill) | `6` |
 
-After changing a setting, go to **Deployments → ⋯ → Redeploy**.
+After changing a setting on Vercel, go to **Deployments → ⋯ → Redeploy**. On Render, saving the change redeploys for you.
 
 ### Your own domain
 Vercel → Project → **Settings → Domains** → add your domain and follow the instructions.
