@@ -88,9 +88,9 @@ export default function Home() {
               </p>
             </div>
             <div className="rounded-3xl bg-white/5 p-6 text-sm leading-relaxed">
-              <p className="font-semibold text-teal">The debt squeeze starts now</p>
-              <p className="mt-2">Your EMIs will take 52% of your take-home pay once the new loan starts, leaving almost nothing after essentials.</p>
-              <p className="mt-2 italic text-white/60">Because you take home ₹50,000, spend ₹24,000 on essentials and owe ₹13.0 lakh.</p>
+              <p className="font-semibold text-teal">The 3BHK becomes a trap</p>
+              <p className="mt-2">Buying a ₹1 crore 3BHK on today&apos;s income means a home-loan EMI of about ₹69,000 — more than your entire monthly surplus.</p>
+              <p className="mt-2 italic text-white/60">Because you take home ₹95,000, spend ₹58,000 on essentials and already pay ₹22,500 in EMIs.</p>
               <p className="mt-3 rounded-xl bg-white/10 px-3 py-2 text-white/80">Data says: India household debt as a share of GDP: 45.5% (RBI Financial Stability Report)</p>
             </div>
           </div>

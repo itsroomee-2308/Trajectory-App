@@ -8,7 +8,7 @@ import { SAMPLE_NARRATIVE } from "@/lib/sample-narrative";
 export const metadata: Metadata = { title: "Sample report — Roomee" };
 
 export default function SamplePage() {
-  const analysis = { ...analyze(PERSONAS.pune_analyst), generatedAt: "2026-12-12T00:00:00.000Z" };
+  const analysis = { ...analyze(PERSONAS.sample_manager), generatedAt: "2026-12-12T00:00:00.000Z" };
   return (
     <>
       <SiteHeader />

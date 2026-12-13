@@ -69,7 +69,7 @@ export const SECTIONS: Section[] = [
           { value: "na", label: "Prefer not to say" },
         ],
       },
-      { id: "city", kind: "text", label: "City and state you live in", placeholder: "e.g. Pune, Maharashtra", maxLength: 80 },
+      { id: "city", kind: "text", label: "City and state you live in", placeholder: "e.g. Jaipur, Rajasthan", maxLength: 80 },
       {
         id: "education",
         kind: "select",
@@ -82,7 +82,7 @@ export const SECTIONS: Section[] = [
           { value: "doctorate", label: "Doctorate" },
         ],
       },
-      { id: "profession", kind: "text", label: "Current job title or what you do", placeholder: "e.g. Senior Business Analyst", maxLength: 80 },
+      { id: "profession", kind: "text", label: "Current job title or what you do", placeholder: "e.g. Marketing Manager", maxLength: 80 },
       {
         id: "status",
         kind: "select",
@@ -300,7 +300,7 @@ export const SECTIONS: Section[] = [
         id: "condition",
         kind: "text",
         label: "Any long-term health condition?",
-        help: "Optional. e.g. diabetes, thyroid, ankylosing spondylitis. Leave blank if none.",
+        help: "Optional. e.g. diabetes, thyroid, asthma. Leave blank if none.",
         optional: true,
         maxLength: 120,
       },

@@ -240,7 +240,7 @@ export function analyze(a: Answers): Analysis {
     levers.push({ id: "smoking", area: "health", title: "Quit smoking with medical support", effect: "The single biggest change to your health forecast." });
   }
   if (flags.includes("untreated_condition")) {
-    levers.push({ id: "treat", area: "health", title: `Get ${condition} treated by a specialist`, effect: "Treatment is what changes the long-term course of most chronic conditions." });
+    levers.push({ id: "treat", area: "health", title: `Get your ${condition.charAt(0).toLowerCase() + condition.slice(1)} treated by a specialist`, effect: "Treatment is what changes the long-term course of most chronic conditions." });
   }
 
   // ── Facts the report may quote ──────────────────────────────────────────

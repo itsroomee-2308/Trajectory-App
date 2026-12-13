@@ -19,7 +19,7 @@ export async function GET(req: Request) {
   }
   if (params.get("report") === "1") {
     const started = Date.now();
-    const r = await buildReport(PERSONAS.pune_analyst);
+    const r = await buildReport(PERSONAS.sample_manager);
     const seconds = Math.round((Date.now() - started) / 1000);
     if (r.kind !== "report") return Response.json({ ok: false, result: r.kind, seconds });
     return Response.json(
