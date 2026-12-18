@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ALL_QUESTIONS, type Answers } from "@/lib/questions";
-import { buildReport } from "@/lib/report";
+import { startJob, getJob } from "@/lib/jobs";
 
 export const maxDuration = 300;
 
@@ -61,11 +61,17 @@ export async function POST(req: Request) {
     return Response.json({ error: `Please answer: ${missing.slice(0, 3).join("; ")}${missing.length > 3 ? "…" : ""}` }, { status: 400 });
   }
 
-  try {
-    const result = await buildReport(answers);
-    return Response.json(result);
-  } catch (err) {
-    console.error("[roomee] report failed", err);
-    return Response.json({ error: "Something went wrong while building your report. Please try again." }, { status: 500 });
+  // Start the report in the background; the browser checks on it with GET /api/report?id=…
+  return Response.json({ jobId: startJob(answers) });
+}
+
+export async function GET(req: Request) {
+  const id = new URL(req.url).searchParams.get("id") ?? "";
+  const job = getJob(id);
+  if (!job) {
+    return Response.json({ status: "missing", error: "This report request has expired or the server restarted. Please submit again — your answers are saved." }, { status: 404 });
   }
+  if (job.status === "done") return Response.json({ status: "done", result: job.result });
+  if (job.status === "failed") return Response.json({ status: "failed", error: job.error }, { status: 500 });
+  return Response.json({ status: job.status, position: job.position });
 }

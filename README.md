@@ -43,7 +43,11 @@ On Render's free plan the app goes to sleep after a while with no visitors, and 
 ### Optional settings (Vercel → Project → Settings → Environment Variables, or Render → roomee → Environment)
 | Name | What it does | Default |
 | --- | --- | --- |
-| `GEMINI_MODEL` | Which Gemini model writes the reports (comma-separated list allowed; the next is tried if one is out of quota) | `gemini-3.6-flash`, then `gemini-3.8-flash` |
+| `GEMINI_MODEL` | Which Gemini model writes the reports (comma-separated list allowed; the next is tried if one is missing or out of quota) | `gemini-3.6-flash`, then `gemini-3.8-flash` |
+| `GEMINI_THINKING` | How hard Gemini thinks before writing: `low` (faster) or `medium` (deeper, slower) | `low` |
+| `GEMINI_CONCURRENCY` | How many reports Gemini writes at the same time; others wait in a queue. Keep 2 on the free tier, raise to 6–10 on a paid key | `2` |
+| `GEMINI_IDLE_SECONDS` | Give up on a reply if Gemini sends nothing for this long (then retry with lighter thinking) | `90` |
+| `GEMINI_MAX_SECONDS` | Hard limit for one Gemini reply | `280` |
 | `REPORTS_PER_HOUR_PER_IP` | Limits how many reports one person can make per hour (protects your API bill) | `6` |
 
 After changing a setting on Vercel, go to **Deployments → ⋯ → Redeploy**. On Render, saving the change redeploys for you.

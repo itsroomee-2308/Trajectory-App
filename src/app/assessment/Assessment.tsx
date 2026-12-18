@@ -1,34 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { SECTIONS, type Answers, type Question } from "@/lib/questions";
-
-const DRAFT_KEY = "roomee-draft-v1";
-export const REPORT_KEY = "roomee-report-v1";
-
-const LOADING = [
-  "Matching you to people like you in national data…",
-  "Running 4,000 simulations of your money…",
-  "Checking IMF, RBI, PLFS and salary-survey figures…",
-  "Working out your odds…",
-  "Our AI is analysing your career, money, health and mind…",
-  "Writing your report — straight talk, no sugar-coating…",
-  "Going deep on your roadmap…",
-  "Almost there — detailed reports take a minute or two…",
-];
+import { DRAFT_KEY } from "@/lib/submit";
+import BuildingReport from "@/components/BuildingReport";
 
 function isEmpty(v: unknown) {
   return v === undefined || v === "" || (Array.isArray(v) && v.length === 0);
 }
 
 export default function Assessment() {
-  const router = useRouter();
   const [answers, setAnswers] = useState<Answers>({});
   const [step, setStep] = useState(0);
   const [errors, setErrors] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
-  const [loadingIdx, setLoadingIdx] = useState(0);
   const [serverError, setServerError] = useState("");
 
   useEffect(() => {
@@ -37,6 +22,12 @@ export default function Assessment() {
       // Restoring a saved draft from the browser on first load.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       if (raw) setAnswers(JSON.parse(raw));
+      // "Try the AI report again" from the report page lands here with ?build=1
+      if (raw && new URLSearchParams(window.location.search).get("build") === "1") {
+        window.history.replaceState(null, "", "/assessment");
+        setStep(SECTIONS.length - 1);
+        setSubmitting(true);
+      }
     } catch {}
   }, []);
 
@@ -46,11 +37,10 @@ export default function Assessment() {
     } catch {}
   }, [answers]);
 
-  useEffect(() => {
-    if (!submitting) return;
-    const t = setInterval(() => setLoadingIdx((i) => Math.min(i + 1, LOADING.length - 1)), 9000);
-    return () => clearInterval(t);
-  }, [submitting]);
+  const onBuildError = useCallback((message: string) => {
+    setServerError(message);
+    setSubmitting(false);
+  }, []);
 
   const section = SECTIONS[step];
   const progress = useMemo(() => Math.round(((step + 1) / SECTIONS.length) * 100), [step]);
@@ -73,38 +63,11 @@ export default function Assessment() {
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
-    setSubmitting(true);
     setServerError("");
-    setLoadingIdx(0);
-    try {
-      const res = await fetch("/api/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || "Something went wrong.");
-      if (data.kind === "crisis") {
-        router.push("/support");
-        return;
-      }
-      sessionStorage.setItem(REPORT_KEY, JSON.stringify(data));
-      try {
-        localStorage.setItem(REPORT_KEY, JSON.stringify(data));
-      } catch {}
-      router.push("/report");
-    } catch (e) {
-      setServerError((e as Error).message);
-      setSubmitting(false);
-    }
+    setSubmitting(true);
   }
 
-  if (submitting) {
-    return (
-      <div className="mx-auto flex max-w-xl flex-1 flex-col items-center justify-center px-6 py-24 text-center" aria-live="polite">
-        <div className="h-14 w-14 animate-spin rounded-full border-4 border-mint border-t-teal-600" aria-hidden />
-        <h1 className="mt-8 text-2xl font-extrabold">Building your forecast</h1>
-        <p className="mt-3 text-navy-500">{LOADING[loadingIdx]}</p>
-        <p className="mt-8 text-xs text-navy-300">This usually takes 1–2 minutes. Please keep this page open.</p>
-      </div>
-    );
-  }
+  if (submitting) return <BuildingReport answers={answers} onError={onBuildError} />;
 
   return (
     <div className="mx-auto w-full max-w-2xl px-5 pb-24 pt-8">

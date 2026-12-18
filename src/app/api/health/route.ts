@@ -35,7 +35,8 @@ export async function GET(req: Request) {
       schema: { type: "object", properties: { reply: { type: "string" } }, required: ["reply"] },
       effort: "minimal",
       temperature: 0,
-      timeoutMs: 20_000,
+      idleMs: 30_000,
+      maxMs: 40_000,
     });
     return Response.json({ ok: true, gemini: "Working", model, reply: data.reply });
   } catch (err) {

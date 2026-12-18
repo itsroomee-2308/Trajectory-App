@@ -1,16 +1,16 @@
 import "server-only";
 import { analyze, type Analysis } from "./engine/analyze";
-import { generateJson, geminiConfigured, GeminiError } from "./ai/gemini";
+import { generateJson, geminiConfigured, GeminiError, type QueueWatcher } from "./ai/gemini";
 import { buildPrompt, SYSTEM_PROMPT } from "./ai/prompt";
 import { NARRATIVE_SCHEMA, type Narrative } from "./ai/narrative";
 import { fallbackNarrative } from "./ai/fallback";
 import { keywordCrisis } from "./ai/crisis";
 import type { Answers } from "./questions";
 
-export type Writer = { source: "gemini" | "template"; model?: string; reason?: "no_key" | "quota" | "timeout" | "unavailable" | "other"; detail?: string };
+export type Writer = { source: "gemini" | "template"; model?: string; reason?: "no_key" | "quota" | "busy" | "timeout" | "unavailable" | "other"; detail?: string };
 export type ReportResult = { kind: "crisis" } | { kind: "report"; analysis: Analysis; narrative: Narrative; writer: Writer };
 
-export async function buildReport(answers: Answers): Promise<ReportResult> {
+export async function buildReport(answers: Answers, onQueued?: QueueWatcher): Promise<ReportResult> {
   const freeText = ["fiveYears", "anythingElse", "condition"].map((k) => String(answers[k] ?? ""));
   if (keywordCrisis(freeText)) return { kind: "crisis" };
 
@@ -18,19 +18,15 @@ export async function buildReport(answers: Answers): Promise<ReportResult> {
   if (!geminiConfigured()) return { kind: "report", analysis, narrative: fallbackNarrative(analysis), writer: { source: "template", reason: "no_key" } };
 
   try {
-    // One Gemini call per report keeps Roomee inside the free tier's daily limits.
-    const { data, model } = await generateJson<Narrative>({
-      system: SYSTEM_PROMPT,
-      prompt: buildPrompt(analysis, answers),
-      schema: NARRATIVE_SCHEMA,
-      effort: "medium",
-      temperature: 1,
-      timeoutMs: 150_000,
-    });
+    // One Gemini request per report (plus retries only when needed) keeps usage low.
+    const { data, model } = await generateJson<Narrative>(
+      { system: SYSTEM_PROMPT, prompt: buildPrompt(analysis, answers), schema: NARRATIVE_SCHEMA, temperature: 1 },
+      onQueued
+    );
     if (data.explicitSelfHarmIntent) return { kind: "crisis" };
     return { kind: "report", analysis, narrative: tidy(data, analysis), writer: { source: "gemini", model } };
   } catch (err) {
-    const reason = err instanceof GeminiError ? err.kind : "other";
+    const reason = err instanceof GeminiError ? (err.kind === "quota" && err.daily ? "quota" : err.kind === "quota" ? "busy" : err.kind) : "other";
     console.warn("[roomee] using basic report:", String((err as Error)?.message ?? err));
     const detail = String((err as Error)?.message ?? err).slice(0, 300);
     return { kind: "report", analysis, narrative: fallbackNarrative(analysis), writer: { source: "template", reason, detail } };

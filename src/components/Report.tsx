@@ -91,7 +91,8 @@ function DeepDive({ title, rows }: { title: string; rows: [string, string | stri
 }
 
 const REASON: Record<string, string> = {
-  quota: "Roomee's AI has reached its free daily limit, so this is the basic version built from our calculations. Try again tomorrow for your full AI-written report.",
+  quota: "Roomee's AI has reached its daily limit, so this is the basic version built from our calculations. Try again tomorrow for your full AI-written report.",
+  busy: "Lots of people are using Roomee right now and the AI hit its per-minute limit, so this is the basic version built from our calculations. Try again in a minute or two.",
   timeout: "The AI took too long to respond, so this is the basic version built from our calculations. Please try again in a few minutes.",
   unavailable: "The AI service is busy right now, so this is the basic version built from our calculations. Please try again in a few minutes.",
   no_key: "The AI isn't connected yet (GEMINI_API_KEY is not set), so this is the basic version built from our calculations.",
@@ -117,6 +118,11 @@ export function Report({ analysis: a, narrative: n, writer, sample = false }: { 
           <strong>Basic report. </strong>
           {REASON[writer?.reason ?? "other"] ?? REASON.other}
           {writer?.detail && <span className="mt-1 block font-mono text-xs opacity-80">Technical detail: {writer.detail}</span>}
+          {writer?.reason !== "no_key" && (
+            <Link href="/assessment?build=1" className="mt-3 inline-block rounded-full bg-amber-700 px-4 py-2 text-sm font-semibold text-white hover:opacity-90">
+              Try the AI report again
+            </Link>
+          )}
         </p>
       )}
 
