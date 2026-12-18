@@ -52,6 +52,21 @@ On Render's free plan the app goes to sleep after a while with no visitors, and 
 
 After changing a setting on Vercel, go to **Deployments → ⋯ → Redeploy**. On Render, saving the change redeploys for you.
 
+### One report per person
+Roomee lets each person get **one full AI-written report**. Basic reports (when the AI was unavailable) don't count. A person is recognised by a device ID (cookie + browser storage) or by their device fingerprint on the same network, which also catches incognito mode. Only scrambled (hashed) values are stored.
+
+To make this permanent (so it survives server restarts), connect a free Redis database:
+1. Sign up at **upstash.com** → **Create Database** (Redis, any region near Singapore/Mumbai).
+2. On the database page, open the **REST API** section and copy `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`.
+3. In Render → roomee → **Environment**, add both, plus:
+   - `ROOMEE_HASH_SECRET` — any long random text (set once, never change it — changing it forgets every device).
+   - `ROOMEE_ADMIN_CODE` — a private code of your choice.
+   - Optional `REPORT_LOCK_DAYS` — `0` (default) = one report ever; `90` = one every 90 days.
+
+**Testing it yourself:** open `your-link/reset`, enter your `ROOMEE_ADMIN_CODE`, and that device can take the assessment again.
+
+Without Upstash, the rule still works inside each browser, but the server forgets devices whenever it restarts or sleeps.
+
 ### Your own domain
 Vercel → Project → **Settings → Domains** → add your domain and follow the instructions.
 

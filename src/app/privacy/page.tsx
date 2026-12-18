@@ -19,6 +19,12 @@ export default function Privacy() {
         </p>
         <h2 className="mt-8 text-xl font-bold">Where your report lives</h2>
         <p className="mt-2">Your answers and report are saved only in your own browser, so you can come back to them. Clearing your browser data deletes them.</p>
+        <h2 className="mt-8 text-xl font-bold">One report per person</h2>
+        <p className="mt-2">
+          To give each person one full report, Roomee keeps a random device ID in a cookie and in your browser, and works out a device fingerprint from general
+          settings (screen size, time zone, language and graphics). On our server we store only scrambled (hashed) versions of these, combined with part of your
+          network address, and the date you received your report. They can&apos;t be turned back into your device details, and they&apos;re never linked to your answers.
+        </p>
         <h2 className="mt-8 text-xl font-bold">Who can use Roomee</h2>
         <p className="mt-2">Roomee is for people aged 18 and over.</p>
         <h2 className="mt-8 text-xl font-bold">Contact</h2>

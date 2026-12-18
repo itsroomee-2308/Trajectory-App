@@ -1,11 +1,29 @@
 "use client";
 
 import type { Answers } from "./questions";
+import { identity } from "./identity";
 
 export const DRAFT_KEY = "roomee-draft-v1";
 export const REPORT_KEY = "roomee-report-v1";
 
 export type Progress = { status: "sending" | "queued" | "working"; position?: number };
+
+export class AlreadyUsedError extends Error {
+  constructor() {
+    super("You've already received your Roomee report.");
+  }
+}
+
+/** Asks the server whether this person has already had their full report. */
+export async function checkEligibility(): Promise<{ used: boolean }> {
+  try {
+    const res = await fetch("/api/eligibility", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(await identity()) });
+    const j = await res.json();
+    return { used: !!j.used };
+  } catch {
+    return { used: false }; // never block someone because the check itself failed
+  }
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -15,8 +33,9 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export async function requestReport(answers: Answers, onProgress: (p: Progress) => void): Promise<{ kind: "crisis" } | { kind: "report"; [k: string]: unknown }> {
   onProgress({ status: "sending" });
-  const res = await fetch("/api/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) });
+  const res = await fetch("/api/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers, ...(await identity()) }) });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 403 && data.used) throw new AlreadyUsedError();
   if (!res.ok || !data.jobId) throw new Error(data?.error || "Your answers couldn't be sent. Please try again.");
 
   const started = Date.now();

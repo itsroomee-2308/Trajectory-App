@@ -2,6 +2,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { buildReport, type ReportResult } from "./report";
 import type { Answers } from "./questions";
+import { markUsed, type Identity } from "./usage";
 
 /**
  * Report jobs. Building a report can take a few minutes, and phones often drop long-waiting
@@ -24,7 +25,7 @@ function sweep() {
   for (const [id, j] of jobs) if (now - j.createdAt > KEEP_MS) jobs.delete(id);
 }
 
-export function startJob(answers: Answers): string {
+export function startJob(answers: Answers, identity?: Identity): string {
   sweep();
   const id = randomUUID();
   const job: Job = { status: "working", createdAt: Date.now() };
@@ -32,7 +33,9 @@ export function startJob(answers: Answers): string {
   buildReport(answers, (place) => {
     job.place = place;
   })
-    .then((result) => {
+    .then(async (result) => {
+      // Only a full AI-written report counts as the person's one report.
+      if (identity && result.kind === "report" && result.writer.source === "gemini") await markUsed(identity);
       job.result = result;
       job.status = "done";
     })

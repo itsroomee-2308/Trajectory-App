@@ -19,3 +19,13 @@ services:
         sync: false # Render asks you to paste your Google AI Studio key when you create the Blueprint
       - key: REPORTS_PER_HOUR_PER_IP
         value: "6"
+      - key: ROOMEE_HASH_SECRET
+        generateValue: true # random secret used to scramble device IDs before storing them
+      - key: ROOMEE_ADMIN_CODE
+        sync: false # your private code for the /reset page
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false # from your Upstash database — makes the one-report rule permanent
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: REPORT_LOCK_DAYS
+        value: "0" # 0 = one report ever; e.g. 90 = one report every 90 days

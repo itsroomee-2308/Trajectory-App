@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Answers } from "@/lib/questions";
-import { requestReport, saveReport, type Progress } from "@/lib/submit";
+import { AlreadyUsedError, requestReport, saveReport, type Progress } from "@/lib/submit";
+import { markUsedLocally } from "@/lib/identity";
 
 const LOADING = [
   "Matching you to people like you in national data…",
@@ -17,7 +18,7 @@ const LOADING = [
 ];
 
 /** Full-screen "building your report" state: starts the report, waits for it, then opens it. */
-export default function BuildingReport({ answers, onError }: { answers: Answers; onError: (message: string) => void }) {
+export default function BuildingReport({ answers, onError, onAlreadyUsed }: { answers: Answers; onError: (message: string) => void; onAlreadyUsed: () => void }) {
   const router = useRouter();
   const [idx, setIdx] = useState(0);
   const [progress, setProgress] = useState<Progress>({ status: "sending" });
@@ -37,11 +38,12 @@ export default function BuildingReport({ answers, onError }: { answers: Answers;
           router.push("/support");
           return;
         }
+        if ((result as { writer?: { source?: string } }).writer?.source === "gemini") markUsedLocally();
         saveReport(result);
         router.push("/report");
       })
-      .catch((e) => onError((e as Error).message));
-  }, [answers, onError, router]);
+      .catch((e) => (e instanceof AlreadyUsedError ? onAlreadyUsed() : onError((e as Error).message)));
+  }, [answers, onError, onAlreadyUsed, router]);
 
   const queued = progress.status === "queued" && (progress.position ?? 0) > 0;
   return (

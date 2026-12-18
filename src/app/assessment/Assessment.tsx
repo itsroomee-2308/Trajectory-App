@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SECTIONS, type Answers, type Question } from "@/lib/questions";
-import { DRAFT_KEY } from "@/lib/submit";
+import { DRAFT_KEY, checkEligibility } from "@/lib/submit";
+import { usedLocally } from "@/lib/identity";
+import AlreadyUsed from "@/components/AlreadyUsed";
 import BuildingReport from "@/components/BuildingReport";
 
 function isEmpty(v: unknown) {
@@ -15,6 +17,23 @@ export default function Assessment() {
   const [errors, setErrors] = useState<string[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [serverError, setServerError] = useState("");
+  const [alreadyUsed, setAlreadyUsed] = useState(false);
+
+  // One report per person: check this browser first, then the server.
+  useEffect(() => {
+    let cancelled = false;
+    if (usedLocally()) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAlreadyUsed(true);
+      return;
+    }
+    checkEligibility().then((r) => {
+      if (!cancelled && r.used) setAlreadyUsed(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -67,7 +86,13 @@ export default function Assessment() {
     setSubmitting(true);
   }
 
-  if (submitting) return <BuildingReport answers={answers} onError={onBuildError} />;
+  const onAlreadyUsed = useCallback(() => {
+    setSubmitting(false);
+    setAlreadyUsed(true);
+  }, []);
+
+  if (alreadyUsed) return <AlreadyUsed />;
+  if (submitting) return <BuildingReport answers={answers} onError={onBuildError} onAlreadyUsed={onAlreadyUsed} />;
 
   return (
     <div className="mx-auto w-full max-w-2xl px-5 pb-24 pt-8">

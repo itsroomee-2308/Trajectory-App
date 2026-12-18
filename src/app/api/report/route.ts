@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ALL_QUESTIONS, type Answers } from "@/lib/questions";
 import { startJob, getJob } from "@/lib/jobs";
+import { hasUsed, identityFrom } from "@/lib/usage";
 
 export const maxDuration = 300;
 
@@ -9,7 +10,7 @@ const hits = new Map<string, number[]>();
 const LIMIT = Number(process.env.REPORTS_PER_HOUR_PER_IP ?? 6);
 
 const answerValue = z.union([z.string().max(1000), z.number().finite(), z.array(z.string().max(40)).max(10)]);
-const body = z.object({ answers: z.record(z.string().max(40), answerValue) });
+const body = z.object({ answers: z.record(z.string().max(40), answerValue), deviceId: z.string().max(80).optional(), fingerprint: z.string().max(80).optional() });
 
 export async function POST(req: Request) {
   const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
@@ -61,8 +62,15 @@ export async function POST(req: Request) {
     return Response.json({ error: `Please answer: ${missing.slice(0, 3).join("; ")}${missing.length > 3 ? "…" : ""}` }, { status: 400 });
   }
 
+  // One full report per person (see src/lib/usage.ts).
+  const identity = identityFrom(req, parsed);
+  const prior = await hasUsed(identity);
+  if (prior.used) {
+    return Response.json({ used: true, at: prior.at, error: "You've already received your Roomee report." }, { status: 403 });
+  }
+
   // Start the report in the background; the browser checks on it with GET /api/report?id=…
-  return Response.json({ jobId: startJob(answers) });
+  return Response.json({ jobId: startJob(answers, identity) });
 }
 
 export async function GET(req: Request) {
