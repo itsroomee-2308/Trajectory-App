@@ -13,6 +13,8 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=384" # keep Node's memory under the free instance's 512 MB so it isn't killed
       - key: NEXT_TELEMETRY_DISABLED
         value: "1"
       - key: GEMINI_API_KEY
