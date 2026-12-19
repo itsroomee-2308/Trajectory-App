@@ -65,7 +65,7 @@ export default function Home() {
         <section id="how" className="mx-auto max-w-6xl px-5 py-12">
           <div className="grid gap-4 md:grid-cols-3">
             {[
-              ["Assess", "Where you are today", "About 50 questions across six areas of your life, scored 0–100 and compared with people like you."],
+              ["Assess", "Where you are today", "An eight-chapter Life Journey, one question at a time, scored 0–100 across six areas and compared with people like you."],
               ["Explore", "Where you're heading", "Short, mid and long-term forecasts — including the uncomfortable ones — each with the reason and the data behind it."],
               ["Plan", "The way out", "A phased roadmap built around your own 5-year goal, and the changes that move your odds the most."],
             ].map(([t, s, d]) => (
@@ -89,7 +89,7 @@ export default function Home() {
             </div>
             <div className="rounded-3xl bg-white/5 p-6 text-sm leading-relaxed">
               <p className="font-semibold text-teal">The 3BHK becomes a trap</p>
-              <p className="mt-2">Buying a ₹1 crore 3BHK on today&apos;s income means a home-loan EMI of about ₹69,000 — more than your entire monthly surplus.</p>
+              <p className="mt-2">Buying a ₹1 crore 3BHK on today&apos;s income means a home-loan EMI of about ₹72,000 — more than your entire monthly surplus.</p>
               <p className="mt-2 italic text-white/60">Because you take home ₹95,000, spend ₹58,000 on essentials and already pay ₹22,500 in EMIs.</p>
               <p className="mt-3 rounded-xl bg-white/10 px-3 py-2 text-white/80">Data says: India household debt as a share of GDP: 45.5% (RBI Financial Stability Report)</p>
             </div>
@@ -118,7 +118,7 @@ export default function Home() {
               <p className="mt-2 text-navy-700">Understand · Explore · Evolve</p>
             </div>
             <Link href="/assessment" className="rounded-full bg-teal-700 px-6 py-3.5 font-semibold text-white hover:bg-teal-800">
-              Start the assessment →
+              Start your Life Journey →
             </Link>
           </div>
         </section>

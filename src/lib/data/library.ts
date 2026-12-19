@@ -111,18 +111,20 @@ export const LIBRARY: Record<string, DataPoint> = Object.fromEntries(
     A({ id: "asm_medical_cost", label: "Cost of an unplanned medical event", value: 60000, unit: "₹", asOf: "v1" }),
     A({ id: "asm_switch_jump", label: "Pay jump from a well-prepared job switch (roadmap scenario)", value: 30, unit: "%", asOf: "v1" }),
     A({ id: "asm_savings_return", label: "Yearly return assumed on savings", value: 6, unit: "%", asOf: "v1" }),
+    A({ id: "asm_home_growth", label: "Yearly rise assumed in home values", value: 5, unit: "%", asOf: "v1" }),
+    A({ id: "asm_vehicle_depreciation", label: "Yearly fall assumed in vehicle values", value: 15, unit: "%", asOf: "v1" }),
+    A({ id: "asm_invest_return", label: "Yearly return assumed on existing investments", value: 9, unit: "%", asOf: "v1" }),
     A({ id: "asm_borrow_rate", label: "Interest rate assumed on emergency borrowing (cards, personal loans)", value: 16, unit: "%", asOf: "v1" }),
   ].map((d) => [d.id, d])
 );
 
 export const INDUSTRY_PAY_ID: Record<string, string> = {
-  it_services: "pay_it_services",
-  tech_product: "pay_tech_product",
-  bfsi: "pay_bfsi",
+  it: "pay_it_services",
+  finance: "pay_bfsi",
+  healthcare: "pay_pharma_health",
   manufacturing: "pay_manufacturing",
-  pharma_health: "pay_pharma_health",
-  retail_consumer: "pay_retail_consumer",
-  real_estate: "pay_real_estate",
+  construction: "pay_real_estate",
+  retail: "pay_retail_consumer",
 };
 
 export function dp(id: string): DataPoint {

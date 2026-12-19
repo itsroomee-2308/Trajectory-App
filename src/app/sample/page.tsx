@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { SiteFooter, SiteHeader } from "@/components/Brand";
-import { Report } from "@/components/Report";
+import { Dashboard } from "@/components/dashboard/Dashboard";
 import { analyze } from "@/lib/engine/analyze";
 import { PERSONAS } from "@/lib/personas";
 import { SAMPLE_NARRATIVE } from "@/lib/sample-narrative";
@@ -12,9 +12,9 @@ export default function SamplePage() {
   return (
     <>
       <SiteHeader />
-      <main className="flex-1">
-        <Report analysis={analysis} narrative={SAMPLE_NARRATIVE} writer={{ source: "gemini" }} sample />
-      </main>
+      <div className="flex-1">
+        <Dashboard analysis={analysis} narrative={SAMPLE_NARRATIVE} writer={{ source: "gemini" }} sample />
+      </div>
       <SiteFooter />
     </>
   );

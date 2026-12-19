@@ -2,7 +2,7 @@ import type { Analysis } from "../engine/analyze";
 import { AREA_LABEL } from "../engine/score";
 import { LIBRARY, formatDataValue } from "../data/library";
 import { inr } from "../engine/util";
-import { ALL_QUESTIONS, type Answers } from "../questions";
+import { CHAPTERS, QUESTIONS, SKIP, isVisible, type Answers } from "../questions";
 
 export const SYSTEM_PROMPT = `You are Roomee's chief life analyst. You write brutally honest, deeply personal life-trajectory reports for people in India.
 
@@ -20,29 +20,50 @@ THE ONLY LIMITS
 - For health, describe risks and evidence; for treatment decisions, tell them which specialist to see.
 - For investing, recommend strategies (SIP, index funds, PPF, emergency fund), not specific named funds or stocks.
 - If they wrote about feeling hopeless or purposeless, address it head-on in the mind and purpose sections, and include speaking to a counsellor in the roadmap.
-- Set explicitSelfHarmIntent to true only for explicit current intent or plans to self-harm or end their life.`;
+- Set explicitSelfHarmIntent to true only for explicit current intent or plans to self-harm or end their life.
+- Questions they skipped or answered "not sure" are NOT negatives. Don't assume the worst; say what you couldn't assess where it matters.`;
+
+const TONE: Record<string, string> = {
+  direct: "TONE: Direct and brutally honest — exactly as above.",
+  supportive: "TONE: They asked for supportive and encouraging. Stay fully honest about every risk and number, but frame it warmly, acknowledge what is hard, and lead each section with what they can do.",
+  analytical: "TONE: They asked for analytical and data-driven. Stay honest, keep emotion out, lead with numbers, comparisons and probabilities, and show your reasoning.",
+  mix: "TONE: A mix — blunt about the facts, warm about the person, heavy on data.",
+};
+
+const missing = (v: unknown) => v === undefined || v === "" || v === SKIP || (Array.isArray(v) && !v.length);
 
 function answerLines(answers: Answers): string {
-  return ALL_QUESTIONS.map((q) => {
-    const v = answers[q.id];
-    if (v === undefined || v === "" || (Array.isArray(v) && !v.length)) return `- ${q.label}: (not answered)`;
-    let shown: string;
-    if (q.kind === "select") shown = q.options.find((o) => o.value === v)?.label ?? String(v);
-    else if (q.kind === "multi") shown = (v as string[]).map((x) => q.options.find((o) => o.value === x)?.label ?? x).join(", ");
-    else if (q.kind === "scale") shown = `${v} on a 1–${q.steps} scale (${q.low} → ${q.high})`;
-    else if (q.kind === "number" && q.unit === "₹") shown = `₹${Number(v).toLocaleString("en-IN")}`;
-    else if (q.kind === "number") shown = `${v}${q.unit ? " " + q.unit : ""}`;
-    else shown = `"${String(v)}"`;
-    return `- ${q.label}: ${shown}`;
-  }).join("\n");
+  return CHAPTERS.map((c) => {
+    const lines: string[] = [];
+    for (const q of QUESTIONS.filter((x) => x.chapter === c.id && isVisible(x, answers))) {
+      if (q.kind === "numbers") {
+        for (const f of q.fields) {
+          const v = answers[f.id];
+          lines.push(`- ${f.label}: ${missing(v) ? "(skipped)" : `₹${Number(v).toLocaleString("en-IN")}`}`);
+        }
+        continue;
+      }
+      if (q.kind === "location") {
+        lines.push(`- ${q.prompt} ${[answers.A04C, answers.A04S].filter((x) => !missing(x)).join(", ") || "(skipped)"}`);
+        continue;
+      }
+      const v = answers[q.id];
+      let shown: string;
+      if (missing(v)) shown = "(skipped)";
+      else if (q.kind === "single") shown = q.options.find((o) => o.value === v)?.label ?? String(v);
+      else if (q.kind === "multi") shown = (v as string[]).map((x) => q.options.find((o) => o.value === x)?.label ?? x).join(", ");
+      else if (q.kind === "scale") shown = `${v} on a 1–${q.steps} scale (${q.low} → ${q.high})`;
+      else if (q.kind === "number") shown = q.field.unit === "₹" ? `₹${Number(v).toLocaleString("en-IN")}` : `${v} ${q.field.unit}`;
+      else shown = `"${String(v)}"`;
+      lines.push(`- ${q.prompt} ${shown}`);
+    }
+    return `### ${c.name}\n${lines.join("\n")}`;
+  }).join("\n\n");
 }
 
 export function buildPrompt(a: Analysis, answers: Answers): string {
-  const nc = a.sims.noChange;
-  const rm = a.sims.roadmap;
-  const nw = (r: typeof nc) => [1, 3, 5, 10].map((y) => `year ${y}: ${inr(r.netWorthMedian[y])}`).join(", ");
   const scores = Object.entries(a.scores)
-    .map(([k, v]) => `${AREA_LABEL[k as keyof typeof AREA_LABEL]} ${v}/100`)
+    .map(([k, v]) => `${AREA_LABEL[k as keyof typeof AREA_LABEL]} ${v}/100 (based on ${Math.round(a.areas[k as keyof typeof a.areas].confidence * 100)}% of the relevant questions)`)
     .join(", ");
   const library = Object.values(LIBRARY)
     .filter((d) => d.kind === "published")
@@ -51,29 +72,45 @@ export function buildPrompt(a: Analysis, answers: Answers): string {
       return `- ${d.label}${v ? `: ${v}` : ""} (${d.source}, ${d.asOf})`;
     })
     .join("\n");
+  const m = a.money;
+  let sim = "- Money simulation: not run (no monthly income and spending to simulate). Judge their money from their answers and public data; for students and job-seekers focus on runway, dependence and the path to first/next income.";
+  if (a.sims) {
+    const nc = a.sims.noChange, rm = a.sims.roadmap;
+    const nw = (r: typeof nc) => [1, 3, 5, 10].map((y) => `year ${y}: ${inr(r.netWorthMedian[y])}`).join(", ");
+    sim = `- Money simulation (4,000 runs, 10 years, IMF inflation, industry pay growth, PLFS job-loss risk${a.person.workMode === "self" ? ", month-to-month income swings" : ""}):
+  - If nothing changes: income grows ~${Math.round(nc.payGrowthMean * 100)}%/yr; median net worth ${nw(nc)}.
+  - On a roadmap (upskill + one move, spend 8% less, prepay costliest loan): income grows ~${Math.round(rm.payGrowthMean * 100)}%/yr; median net worth ${nw(rm)}.
+- Simulated odds:
+${a.odds.filter((o) => o.basis === "Simulation").map((o) => `  - ${o.outcome}: ${o.noChange} if nothing changes → ${o.roadmap} on the roadmap (driver: ${o.driver})`).join("\n")}
+- Changes that move the money odds most:
+${a.levers.map((l) => `  - ${l.title}: ${l.effect}`).join("\n")}`;
+  }
+  const factors = (Object.keys(a.areas) as (keyof typeof a.areas)[])
+    .map((k) => `  - ${AREA_LABEL[k]}: weakest — ${a.areas[k].factors.slice(0, 3).map((f) => `${f.label} (${f.answer})`).join("; ") || "n/a"}; strongest — ${a.areas[k].factors.slice(-2).map((f) => `${f.label} (${f.answer})`).join("; ") || "n/a"}`)
+    .join("\n");
 
   return `Write the Roomee life-trajectory report for this person.
+${TONE[a.person.tone] ?? TONE.direct}
 
-## THEIR ANSWERS (all of them, word for word)
+## THEIR ANSWERS (by chapter, word for word)
 ${answerLines(answers)}
 
+## CONTEXT THAT LINKS THE AREAS
+${a.context.map((c) => `- ${c}`).join("\n") || "- (none)"}
+
 ## ROOMEE'S CALCULATIONS
+- Work situation: ${a.person.workStatus || "not said"}.
 - Life scores (0–100, copy these into each area's score): ${scores}. Overall ${a.overall}/100.
+- Strongest area: ${AREA_LABEL[a.strongest]}. Priority area (the bottleneck): ${AREA_LABEL[a.priority]}.
+- What drives each score:
+${factors}
 - Rule-based trajectory: ${a.trajectory.summary}
-- Money today: take-home ${inr(a.money.income)}/month, essentials ${inr(a.money.expenses)}, EMIs ${inr(a.money.emi)} (${a.money.emiShareNowText} of pay). With upcoming loans: EMIs ${inr(a.money.emi + a.money.upcomingEmi)} (${a.money.emiShareNextText} of pay), leaving ${inr(a.money.monthlySurplusNext)}/month. Savings cover ${a.money.savingsMonths.toFixed(1)} months of essentials.
-- Money simulation (4,000 runs, 10 years, IMF inflation, industry pay growth, PLFS job-loss risk):
-  - If nothing changes: pay grows ~${Math.round(nc.payGrowthMean * 100)}%/yr; median net worth ${nw(nc)}.
-  - On a roadmap (upskill + switch, spend 8% less, prepay costliest loan): pay grows ~${Math.round(rm.payGrowthMean * 100)}%/yr; median net worth ${nw(rm)}.
-- Simulated odds:
-${a.odds
-  .filter((o) => o.basis === "Simulation")
-  .map((o) => `  - ${o.outcome}: ${o.noChange} if nothing changes → ${o.roadmap} on the roadmap (driver: ${o.driver})`)
-  .join("\n")}
-- Changes that move the money odds most:
-${a.levers.map((l) => `  - ${l.title}: ${l.effect}`).join("\n")}
+- Money today: income ${inr(m.income)}/month, essentials ${inr(m.essentials)}, other spending ${inr(m.discretionary)}, EMIs ${inr(m.emi)} (${m.emiShareNowText} of income), savings ${inr(m.savings)}, investments about ${inr(m.investments)}, debt ${inr(m.debt)}${m.loanRate ? ` at about ${m.loanRate}%` : ""}. With the planned new loan: EMIs ${inr(m.emi + m.upcomingEmi)} (${m.emiShareNextText}), leaving ${inr(m.monthlySurplusNext)}/month. Savings cover about ${m.savingsMonths.toFixed(1)} months of essentials.
+${sim}
+- Other risk odds (Roomee's model): ${a.odds.filter((o) => o.basis === "Risk model").map((o) => `${o.outcome}: ${o.noChange} → ${o.roadmap}`).join("; ")}.
 
 ## ROOMEE DATA LIBRARY (verified public figures you can quote)
 ${library}
 
-Now write the full report. Make it brutal, specific and evidence-backed — and different from anything you'd write for anyone else.`;
+Now write the full report. Make it specific and evidence-backed — different from anything you'd write for anyone else. The identity name, three insights and connections are what they'll see first: make them sharp.`;
 }

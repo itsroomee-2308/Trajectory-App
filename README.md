@@ -76,7 +76,7 @@ Vercel → Project → **Settings → Domains** → add your domain and follow t
 
 | Area | Where |
 | --- | --- |
-| Questionnaire (all 50 questions) | `src/lib/questions.ts` |
+| Questionnaire (the Life Journey, all chapters) | `src/lib/questions.ts` |
 | Public-data library (every figure, source, link, date) | `src/lib/data/library.ts` |
 | Scoring of the six life areas | `src/lib/engine/score.ts` |
 | Money simulation (Monte Carlo, two scenarios + levers) | `src/lib/engine/simulate.ts` |

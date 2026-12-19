@@ -14,6 +14,13 @@ export type SimInput = {
   healthScore: number;
   hasCondition: boolean;
   smokesDaily: boolean;
+  /** How the person earns: a salary, their own work/business, or retirement income. */
+  mode: "salaried" | "self" | "retired";
+  /** Self-employed: monthly income swings as a fraction (0 = steady, 0.4 = very unpredictable). */
+  volatility: number;
+  /** What the planned new loan buys, if it's a home or vehicle: counted in net worth (homes appreciate, vehicles depreciate). */
+  newLoanAssetGrowth: number | null; // yearly rate, e.g. 0.05 or -0.15
+
   seed: number;
 };
 
@@ -51,7 +58,8 @@ export function simulate(input: SimInput, scenario: Scenario, runs = 4000): SimR
   const cpi1 = dp("imf_cpi_2026").value / 100;
   const cpi2 = dp("imf_cpi_2027").value / 100;
   const ur = dp("plfs_urban_ur").value / 100;
-  const loanRate = dp("asm_loan_rate").value / 100;
+  const loanRate = (input.money.loanRate ?? dp("asm_loan_rate").value) / 100;
+  const investReturn = dp("asm_invest_return").value / 100 / 12;
   const newRate = dp("asm_new_loan_rate").value / 100;
   const newMonths = dp("asm_new_loan_years").value * 12;
   const gap = dp("asm_job_gap").value;
@@ -66,9 +74,11 @@ export function simulate(input: SimInput, scenario: Scenario, runs = 4000): SimR
 
   const careerScore = careerBoost ? clamp(input.careerScore + 30, 0, 90) : input.careerScore;
   // Pay growth: the industry average, scaled by how strong the person's career signals are.
-  const payGrowthMean = clamp((input.payBase / 100) * (0.45 + 0.011 * careerScore), 0.02, 0.16);
+  const payGrowthMean =
+    input.mode === "retired" ? cpi2 * 0.5 : clamp((input.payBase / 100) * (0.45 + 0.011 * careerScore), 0.02, 0.16);
   // Annual chance of losing the job: urban unemployment rate, scaled by career risk.
-  let jobLossAnnual = clamp(ur * (1.6 - careerScore / 100), 0.01, 0.2);
+  // Salaried: chance of losing the job. Self-employed: chance of a lean spell. Retired: none.
+  let jobLossAnnual = input.mode === "retired" ? 0 : clamp(ur * (1.6 - careerScore / 100) * (input.mode === "self" ? 1.5 : 1), 0.01, 0.25);
   let medMonthly = 0.005 + (input.hasCondition ? 0.005 : 0) + (input.healthScore < 40 ? 0.005 : 0);
   if (scenario === "roadmap") {
     jobLossAnnual *= 0.8;
@@ -98,13 +108,16 @@ export function simulate(input: SimInput, scenario: Scenario, runs = 4000): SimR
       loans.push({ bal: money.debt, rate: loanRate, emi });
     }
     if (money.upcomingDebt > 0 && !skipNewLoan) {
-      loans.push({ bal: money.upcomingDebt, rate: newRate, emi: amortizedEmi(money.upcomingDebt, newRate, newMonths) });
+      loans.push({ bal: money.upcomingDebt, rate: newRate, emi: money.upcomingEmi || amortizedEmi(money.upcomingDebt, newRate, newMonths) });
     }
-    const switchMonth = careerBoost && rand() < 0.6 ? 12 + Math.floor(rand() * 13) : -1;
+    const switchMonth = careerBoost && input.mode !== "retired" && rand() < 0.6 ? 12 + Math.floor(rand() * 13) : -1;
+    let invested = money.investments;
+    let asset = money.upcomingDebt > 0 && !skipNewLoan && input.newLoanAssetGrowth !== null ? money.upcomingDebt : 0;
+    const assetGrowth = (1 + (input.newLoanAssetGrowth ?? 0)) ** (1 / 12);
     let unemployedLeft = 0;
     let clearedBy60 = !anyLoans;
 
-    nwByYear[0].push(cash - borrowed - loans.reduce((s, l) => s + l.bal, 0));
+    nwByYear[0].push(cash + invested + asset - borrowed - loans.reduce((s, l) => s + l.bal, 0));
 
     for (let m = 1; m <= YEARS * 12; m++) {
       const yearIdx = Math.ceil(m / 12) - 1;
@@ -115,7 +128,11 @@ export function simulate(input: SimInput, scenario: Scenario, runs = 4000): SimR
       }
       if (m === switchMonth) income *= 1 + jump;
       if (unemployedLeft === 0 && rand() < 1 - (1 - jobLossAnnual) ** (1 / 12)) unemployedLeft = gap;
-      const earned = unemployedLeft > 0 ? 0 : income;
+      let earned = unemployedLeft > 0 ? 0 : income;
+      // Self-employed income swings month to month (a lean spell halves it instead of stopping it).
+      if (input.mode === "self") earned = (unemployedLeft > 0 ? income * 0.5 : income) * Math.max(0, 1 + gaussian(rand, 0, input.volatility));
+      invested *= 1 + investReturn;
+      asset *= assetGrowth;
       if (unemployedLeft > 0) unemployedLeft--;
 
       let out = expenses;
@@ -157,7 +174,7 @@ export function simulate(input: SimInput, scenario: Scenario, runs = 4000): SimR
         dbl.push(income >= 2 * money.income && money.income > 0);
       }
       if (m <= 60 && !clearedBy60 && loans.every((l) => l.bal <= 1) && borrowed <= 1) clearedBy60 = true;
-      if (m % 12 === 0) nwByYear[m / 12].push(cash - borrowed - loans.reduce((s, l) => s + Math.max(0, l.bal), 0));
+      if (m % 12 === 0) nwByYear[m / 12].push(cash + invested + asset - borrowed - loans.reduce((s, l) => s + Math.max(0, l.bal), 0));
     }
     trap.push(maxBorrowed36 > threshold);
     debtFree.push(clearedBy60);

@@ -4,11 +4,18 @@
  */
 
 export type Forecast = { title: string; forecast: string; because: string; dataSays: string; chance: string };
-export type AreaAnalysis = { score: number; verdict: string; analysis: string; versusPeers: string; strengths: string[]; risks: string[] };
+export type AreaAnalysis = { score: number; verdict: string; analysis: string; versusPeers: string; strengths: string[]; risks: string[]; actions: string[] };
 export type Phase = { name: string; timeframe: string; goal: string; actions: string[]; milestones: string[]; chanceOfSuccess: string; whatCouldDerailIt: string };
 export type Odds = { outcome: string; ifNothingChanges: string; withTheRoadmap: string; why: string };
 
+export type Insight = { title: string; detail: string; area: string };
+export type Connection = { from: string; to: string; title: string; explanation: string; lever: string };
+
 export type Narrative = {
+  identityName: string;
+  identityLine: string;
+  topInsights: Insight[];
+  connections: Connection[];
   trajectoryTitle: string;
   secondaryInfluences: string[];
   headline: string;
@@ -47,8 +54,9 @@ const area = {
     versusPeers: str("How they compare with people like them (age, city, profession, income), with concrete figures from public data or your knowledge, naming the source."),
     strengths: strArr("What is genuinely working in this area (can be empty only if truly nothing).", 0, 4),
     risks: strArr("The specific risks building up in this area.", 1, 5),
+    actions: strArr("The most useful concrete actions for this area, specific to them, with numbers where useful.", 2, 4),
   },
-  required: ["score", "verdict", "analysis", "versusPeers", "strengths", "risks"],
+  required: ["score", "verdict", "analysis", "versusPeers", "strengths", "risks", "actions"],
 };
 
 const forecast = {
@@ -69,6 +77,28 @@ export const NARRATIVE_SCHEMA = {
     explicitSelfHarmIntent: {
       type: "boolean",
       description: "true ONLY if the free-text answers state an explicit current intent or plan to self-harm or end their life. Feeling low, stuck, hopeless or purposeless is false.",
+    },
+    identityName: str("A memorable trajectory identity for this person in 2–4 words starting with 'The', e.g. 'The Disciplined Builder', 'The Overstretched Provider', 'The Restless Specialist'. Honest, not flattering, never insulting."),
+    identityLine: str("One sentence explaining the identity name, using their own situation."),
+    topInsights: {
+      type: "array",
+      description: "Exactly 3 of the most important, non-obvious insights about this life — things they probably haven't connected themselves. (3 items)",
+      items: { type: "object", properties: { title: str("Short punchy title, 4–9 words."), detail: str("2–3 sentences with their specifics and a number."), area: { ...{ type: "string", enum: ["career", "finance", "health", "mind", "relationships", "purpose"] }, description: "The area it is mainly about." } }, required: ["title", "detail", "area"] },
+    },
+    connections: {
+      type: "array",
+      description: "How the areas of THIS person's life influence each other — cause and effect chains, e.g. long hours → no exercise → prediabetes risk → medical costs → money. Only real links from their answers. (3–5 items)",
+      items: {
+        type: "object",
+        properties: {
+          from: { ...{ type: "string", enum: ["career", "finance", "health", "mind", "relationships", "purpose"] }, description: "The area doing the influencing." },
+          to: { ...{ type: "string", enum: ["career", "finance", "health", "mind", "relationships", "purpose"] }, description: "The area being influenced." },
+          title: str("Short label for the link, 3–7 words."),
+          explanation: str("2–3 sentences: how one drives the other in their life, with their numbers."),
+          lever: str("One sentence: the single change that breaks or strengthens this link."),
+        },
+        required: ["from", "to", "title", "explanation", "lever"],
+      },
     },
     trajectoryTitle: str("The life trajectory in 2–5 words, e.g. 'Stagnation → Financial collapse risk'."),
     secondaryInfluences: strArr("2–4 secondary forces shaping the trajectory.", 1, 4),
@@ -167,6 +197,10 @@ export const NARRATIVE_SCHEMA = {
   },
   required: [
     "explicitSelfHarmIntent",
+    "identityName",
+    "identityLine",
+    "topInsights",
+    "connections",
     "trajectoryTitle",
     "secondaryInfluences",
     "headline",

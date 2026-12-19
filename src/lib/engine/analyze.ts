@@ -1,223 +1,167 @@
 /**
- * Builds the full, deterministic analysis for one person: scores, trajectory,
- * simulations, risk bands, levers and the data points that back them.
- * The LLM only turns this into words; it never changes a number.
+ * Builds the full, deterministic analysis for one person: scores (with the factors behind them),
+ * trajectory, money simulation, odds, levers, a context model and the data points that back them.
+ * Gemini turns this into words; it never changes Roomee's numbers.
  */
-import { ALL_QUESTIONS, AREAS, type Answers } from "../questions";
+import { CHAPTERS, isEmployed, isJobSeeking, isRetired, isSelfEmployed, isStudent, type Answers } from "../questions";
 import { INDUSTRY_PAY_ID, dp, type DataPoint } from "../data/library";
-import { AREA_LABEL, answerNum, answerStr, band, hasCondition, moneyFacts, scoreAreas, type AreaId, type Band, type Money, type Scores } from "./score";
+import { AREA_LABEL, AREA_ORDER, band, conditionName, hasCondition, labelOf, list, moneyFacts, num, scoreAreas, str, type AreaId, type AreaResult, type Band, type Money, type Scores } from "./score";
 import { simulate, type SimResult } from "./simulate";
 import { clamp, hashString, inr, mean, pct, pctRange, round } from "./util";
 
 export type Likelihood = "Low" | "Moderate" | "High" | "Very high";
-
-export type OddsRow = {
-  id: string;
-  outcome: string;
-  noChange: string; // shown text (range or band)
-  roadmap?: string;
-  driver: string;
-  basis: "Simulation" | "Risk model";
-  dataIds: string[];
-};
-
+export type OddsRow = { id: string; outcome: string; noChange: string; roadmap?: string; driver: string; basis: "Simulation" | "Risk model"; dataIds: string[] };
 export type Lever = { id: string; title: string; effect: string; area: AreaId };
 
 export type Analysis = {
-  version: 1;
+  version: 3;
   generatedAt: string;
   person: {
     firstName: string;
     age: number;
     gender: string;
     city: string;
+    state: string;
     education: string;
-    profession: string;
-    status: string;
+    workStatus: string;
+    workMode: "employed" | "self" | "student" | "seeking" | "retired";
     industry: string;
+    jobTitle: string;
+    level: string;
     cohort: string;
     relationship: string;
-    relationshipYears: number | null;
+    children: string;
     condition: string;
-    conditionTreated: string;
+    conditionUnderCare: string;
     smoking: string;
     fiveYears: string;
-    improveFirst: string;
-    stuck: string[];
+    fiveYearPicks: string;
+    goal12m: string;
+    improveFirst: string[];
+    values: string;
+    tone: "direct" | "supportive" | "analytical" | "mix";
     anythingElse: string;
   };
-  facts: string[]; // plain-language statements taken straight from the answers
+  facts: { chapter: string; lines: string[] }[];
+  context: string[]; // cross-area circumstances (dependants, hours, health limits…)
   money: Money & { emiShareNowText: string; emiShareNextText: string };
   scores: Scores;
+  areas: Record<AreaId, AreaResult>;
   bands: Record<AreaId, Band>;
   overall: number;
+  strongest: AreaId;
+  priority: AreaId;
   trajectory: { primary: string; secondary: string[]; summary: string };
   flags: string[];
-  sims: { noChange: SimResult; roadmap: SimResult };
+  simAvailable: boolean;
+  sims: { noChange: SimResult; roadmap: SimResult } | null;
   odds: OddsRow[];
   levers: Lever[];
   payBaseId: string;
-  dataIds: string[]; // data points relevant to this person (for the LLM and the sources list)
+  dataIds: string[];
   assumptions: string[];
-};
-
-const label = (id: string, v: unknown) => {
-  const q = ALL_QUESTIONS.find((x) => x.id === id);
-  if (q && (q.kind === "select" || q.kind === "multi")) return q.options.find((o) => o.value === v)?.label ?? String(v ?? "");
-  return String(v ?? "");
+  badges: { name: string; line: string }[];
 };
 
 const likelihood = (risk: number): Likelihood => (risk >= 70 ? "Very high" : risk >= 50 ? "High" : risk >= 30 ? "Moderate" : "Low");
 
 export function analyze(a: Answers): Analysis {
-  const age = clamp(answerNum(a, "age", 30), 18, 90);
-  const industry = answerStr(a, "industry");
-  const payBaseId = INDUSTRY_PAY_ID[industry] ?? "pay_avg_2026";
+  const age = clamp(num(a, "A02") ?? 30, 18, 100);
+  const workMode: Analysis["person"]["workMode"] = isEmployed(a) ? "employed" : isSelfEmployed(a) ? "self" : isStudent(a) ? "student" : isRetired(a) ? "retired" : isJobSeeking(a) ? "seeking" : "employed";
+  const payBaseId = INDUSTRY_PAY_ID[str(a, "C02")] ?? "pay_avg_2026";
   const payBase = dp(payBaseId).value;
 
   const money = moneyFacts(a, dp("asm_new_loan_rate").value, dp("asm_new_loan_years").value);
-  const scores = scoreAreas(a, money);
-  const bands = Object.fromEntries(Object.entries(scores).map(([k, v]) => [k, band(v)])) as Record<AreaId, Band>;
+  const areas = scoreAreas(a, money);
+  const scores = Object.fromEntries(AREA_ORDER.map((k) => [k, areas[k].score])) as Scores;
+  const bands = Object.fromEntries(AREA_ORDER.map((k) => [k, band(scores[k])])) as Record<AreaId, Band>;
   const overall = round(mean(Object.values(scores)));
-  const condition = hasCondition(a) ? answerStr(a, "condition").trim() : "";
-  const smoking = answerStr(a, "smoking");
+  // In retirement, "career" is about meaningful activity — it shouldn't be named the bottleneck or the strength.
+  const sorted = AREA_ORDER.filter((k) => !(workMode === "retired" && k === "career")).sort((x, y) => scores[x] - scores[y]);
+  const priority = sorted[0];
+  const strongest = sorted[sorted.length - 1];
+
+  const condition = hasCondition(a) ? conditionName(a) : "";
+  const smoking = str(a, "H11");
   const smokesDaily = smoking === "daily";
 
+  // ── Money simulation (only when there's income and spending to simulate) ──
+  const simAvailable = money.known && money.income > 0 && (workMode === "employed" || workMode === "self" || workMode === "retired");
   const seed = hashString(JSON.stringify(a));
-  const simIn = { money, payBase, careerScore: scores.career, healthScore: scores.health, hasCondition: !!condition, smokesDaily, seed };
-  const noChange = simulate(simIn, "noChange");
-  const roadmap = simulate(simIn, "roadmap");
-  const leverCareer = simulate(simIn, "leverCareer", 2000);
-  const leverMoney = simulate(simIn, "leverMoney", 2000);
-  const leverNoNewLoan = money.upcomingDebt > 0 ? simulate(simIn, "leverNoNewLoan", 2000) : null;
+  const predictability = num(a, "C18") ?? num(a, "M03") ?? 3;
+  const simIn = {
+    money,
+    payBase,
+    careerScore: scores.career,
+    healthScore: scores.health,
+    hasCondition: !!condition,
+    smokesDaily,
+    mode: (workMode === "self" ? "self" : workMode === "retired" ? "retired" : "salaried") as "self" | "retired" | "salaried",
+    volatility: workMode === "self" ? clamp((5 - predictability) * 0.08, 0.02, 0.4) : 0,
+    newLoanAssetGrowth: str(a, "M20P") === "home" ? dp("asm_home_growth").value / 100 : str(a, "M20P") === "vehicle" ? -dp("asm_vehicle_depreciation").value / 100 : null,
+    seed,
+  };
+  const noChange = simAvailable ? simulate(simIn, "noChange") : null;
+  const roadmap = simAvailable ? simulate(simIn, "roadmap") : null;
+  const leverCareer = simAvailable && workMode !== "retired" ? simulate(simIn, "leverCareer", 2000) : null;
+  const leverMoney = simAvailable ? simulate(simIn, "leverMoney", 2000) : null;
+  const leverNoNewLoan = simAvailable && money.upcomingDebt > 0 ? simulate(simIn, "leverNoNewLoan", 2000) : null;
 
   // ── Flags & trajectory ──────────────────────────────────────────────────
   const flags: string[] = [];
   const emiRisk = dp("asm_emi_risk").value / 100;
-  if (money.emiShareNext >= emiRisk || noChange.pDebtTrap3y >= 0.2 || money.monthlySurplusNext < 0) flags.push("debt_trap_risk");
+  if (money.known && money.income > 0 && (money.emiShareNext >= emiRisk || money.monthlySurplusNext < 0 || (noChange?.pDebtTrap3y ?? 0) >= 0.2)) flags.push("debt_trap_risk");
+  if (["often", "missed"].includes(str(a, "M19"))) flags.push("repayment_stress");
   if (money.savingsMonths < 1) flags.push("no_buffer");
+  if (str(a, "M22") === "no") flags.push("no_health_insurance");
   if (scores.health < 40 || (condition && smokesDaily)) flags.push("health_decline");
-  if (smokesDaily && condition) flags.push("smoking_with_condition");
-  if (condition && answerStr(a, "conditionTreated") === "no") flags.push("untreated_condition");
-  if (answerNum(a, "wellbeing", 5) <= 3) flags.push("low_wellbeing");
+  if (condition && str(a, "H18") === "no") flags.push("untreated_condition");
+  if ((num(a, "W01") ?? 5) <= 3) flags.push("low_wellbeing");
   if (scores.career < 40) flags.push("career_plateau");
   if (scores.purpose < 35) flags.push("purpose_drift");
-  if (opt(a, "workHours") === "60+" || (scores.mind < 40 && answerNum(a, "workStress", 3) >= 4)) flags.push("burnout_risk");
+  if (str(a, "C13") === "60+" || (scores.mind < 40 && ["often", "always"].includes(str(a, "C14")))) flags.push("burnout_risk");
   if (scores.relationships < 45) flags.push("relationship_strain");
+  if (["often", "always"].includes(str(a, "R16"))) flags.push("loneliness");
+  if (workMode === "seeking") flags.push("out_of_work");
 
-  const reds = (Object.keys(bands) as AreaId[]).filter((k) => bands[k] === "red");
+  const reds = AREA_ORDER.filter((k) => bands[k] === "red");
   let primary: string;
   if (reds.length >= 4 && (bands.finance === "red" || bands.health === "red")) primary = "At Risk";
   else if (overall >= 72 && scores.career >= 65) primary = "Upward Growth";
   else if (overall >= 62) primary = "Steady & Comfortable";
-  else if (scores.career >= 55 && opt(a, "learningHours") !== "0" && answerStr(a, "planSwitch") === "yes") primary = "Transformation";
+  else if (scores.career >= 55 && (str(a, "P06") === "consistent" || ["active", "planning"].includes(str(a, "C15")))) primary = "Transformation";
   else if (scores.career < 45 && scores.purpose < 50) primary = "Stagnation";
   else primary = "Instability";
-
   const secondary: string[] = [];
   if (flags.includes("debt_trap_risk")) secondary.push("Debt trap risk");
   if (flags.includes("health_decline")) secondary.push("Health decline");
   if (flags.includes("burnout_risk")) secondary.push("Burnout risk");
   if (flags.includes("purpose_drift") && primary !== "Stagnation") secondary.push("Loss of purpose");
   if (flags.includes("relationship_strain")) secondary.push("Relationship strain");
+  const summary = `${primary}${secondary.length ? `, with ${secondary.slice(0, 2).join(" and ").toLowerCase()}` : ""}. Priority area: ${AREA_LABEL[priority].toLowerCase()} (${scores[priority]}). Strongest: ${AREA_LABEL[strongest].toLowerCase()} (${scores[strongest]}).`;
 
-  const weakest = (Object.keys(scores) as AreaId[]).sort((x, y) => scores[x] - scores[y]).slice(0, 2);
-  const strongest = (Object.keys(scores) as AreaId[]).sort((x, y) => scores[y] - scores[x])[0];
-  const summary = `${primary}${secondary.length ? `, with ${secondary.slice(0, 2).join(" and ").toLowerCase()}` : ""}. Weakest areas: ${weakest
-    .map((k) => AREA_LABEL[k].toLowerCase())
-    .join(" and ")}. Strongest: ${AREA_LABEL[strongest].toLowerCase()}.`;
-
-  // ── Odds table ──────────────────────────────────────────────────────────
+  // ── Odds ─────────────────────────────────────────────────────────────────
   const odds: OddsRow[] = [];
-  const hasLoans = money.debt > 0 || money.upcomingDebt > 0;
-  odds.push({
-    id: "debt_trap",
-    outcome: `Needs more than ${inr(noChange.debtTrapThreshold)} of emergency borrowing within 3 years`,
-    noChange: pctRange(noChange.pDebtTrap3y),
-    roadmap: pctRange(roadmap.pDebtTrap3y),
-    driver: hasLoans ? `EMIs at ${pct(money.emiShareNext)} of take-home pay` : `Monthly surplus of ${inr(money.monthlySurplusNext)}`,
-    basis: "Simulation",
-    dataIds: ["imf_cpi_2026", payBaseId, "plfs_urban_ur", "asm_job_gap", "asm_medical_cost"],
-  });
-  odds.push({
-    id: "emergency_fund",
-    outcome: "Has 6 months of expenses saved in 3 years",
-    noChange: pctRange(noChange.pEmergencyFund3y),
-    roadmap: pctRange(roadmap.pEmergencyFund3y),
-    driver: money.savingsMonths < 1 ? "No savings buffer today" : `${money.savingsMonths.toFixed(1)} months of buffer today`,
-    basis: "Simulation",
-    dataIds: ["imf_cpi_2026", "asm_savings_return"],
-  });
-  odds.push({
-    id: "income_double",
-    outcome: "Take-home pay doubles within 5 years",
-    noChange: pctRange(noChange.pIncomeDouble5y),
-    roadmap: pctRange(roadmap.pIncomeDouble5y),
-    driver: `Pay growth around ${pct(noChange.payGrowthMean)} a year vs ${dp(payBaseId).value}% industry average`,
-    basis: "Simulation",
-    dataIds: [payBaseId, "pay_avg_2026", "asm_switch_jump"],
-  });
-  if (noChange.pDebtFree5y !== null && roadmap.pDebtFree5y !== null) {
-    odds.push({
-      id: "debt_free",
-      outcome: "Completely debt-free within 5 years",
-      noChange: pctRange(noChange.pDebtFree5y),
-      roadmap: pctRange(roadmap.pDebtFree5y),
-      driver: `${inr(money.debt + money.upcomingDebt)} of loans, today and upcoming`,
-      basis: "Simulation",
-      dataIds: ["asm_loan_rate", "asm_new_loan_rate"],
-    });
+  if (noChange && roadmap) {
+    odds.push({ id: "debt_trap", outcome: `Needs more than ${inr(noChange.debtTrapThreshold)} of emergency borrowing within 3 years`, noChange: pctRange(noChange.pDebtTrap3y), roadmap: pctRange(roadmap.pDebtTrap3y), driver: money.emi + money.upcomingEmi > 0 ? `EMIs at ${pct(money.emiShareNext)} of take-home pay` : `Monthly surplus of ${inr(money.monthlySurplusNext)}`, basis: "Simulation", dataIds: ["imf_cpi_2026", payBaseId, "plfs_urban_ur"] });
+    odds.push({ id: "emergency_fund", outcome: "Has 6 months of expenses saved in 3 years", noChange: pctRange(noChange.pEmergencyFund3y), roadmap: pctRange(roadmap.pEmergencyFund3y), driver: money.savingsMonths < 1 ? "No savings buffer today" : `${money.savingsMonths.toFixed(1)} months of buffer today`, basis: "Simulation", dataIds: ["imf_cpi_2026"] });
+    if (workMode !== "retired") odds.push({ id: "income_double", outcome: "Income doubles within 5 years", noChange: pctRange(noChange.pIncomeDouble5y), roadmap: pctRange(roadmap.pIncomeDouble5y), driver: `Income growth around ${pct(noChange.payGrowthMean)} a year vs ${payBase}% industry average`, basis: "Simulation", dataIds: [payBaseId, "pay_avg_2026"] });
+    if (noChange.pDebtFree5y !== null && roadmap.pDebtFree5y !== null) odds.push({ id: "debt_free", outcome: "Completely debt-free within 5 years", noChange: pctRange(noChange.pDebtFree5y), roadmap: pctRange(roadmap.pDebtFree5y), driver: `${inr(money.debt + money.upcomingDebt)} of loans, today and upcoming`, basis: "Simulation", dataIds: [] });
   }
   const healthRisk = clamp(100 - scores.health + (age >= 40 ? 10 : 0) + (smokesDaily ? 10 : 0) + (flags.includes("untreated_condition") ? 10 : 0), 0, 100);
-  odds.push({
-    id: "health_decline",
-    outcome: "Noticeable decline in physical health within 5 years",
-    noChange: likelihood(healthRisk),
-    roadmap: likelihood(clamp(healthRisk - 30 - (smokesDaily ? 10 : 0) - (opt(a, "exercise") === "0" ? 10 : 0), 0, 100)),
-    driver: [smokesDaily && "daily smoking", opt(a, "exercise") === "0" && "no exercise", condition && `${condition}`, opt(a, "physicalHealth") === "poor" && "poor current health"]
-      .filter(Boolean)
-      .join(", ") || "current habits",
-    basis: "Risk model",
-    dataIds: ["icmr_diabetes", "icmr_hypertension", ...(smokesDaily && /spondyl/i.test(condition) ? ["smoking_as"] : [])],
-  });
-  const careerRisk = clamp(100 - scores.career, 0, 100);
-  odds.push({
-    id: "career_plateau",
-    outcome: "Career stays flat (no promotion or real raise) for 3 years",
-    noChange: likelihood(careerRisk),
-    roadmap: likelihood(clamp(careerRisk - 30, 0, 100)),
-    driver: [opt(a, "learningHours") === "0" && "no new skills", answerNum(a, "growing", 3) <= 2 && "not growing", answerNum(a, "jobSatisfaction", 3) <= 2 && "low job satisfaction"]
-      .filter(Boolean)
-      .join(", ") || "current trajectory",
-    basis: "Risk model",
-    dataIds: ["wef_fastest_growing", "wef_ai_transform", payBaseId],
-  });
-  odds.push({
-    id: "burnout",
-    outcome: "Burnout or a long low-motivation spell within 2 years",
-    noChange: likelihood(clamp(100 - scores.mind + (flags.includes("burnout_risk") ? 10 : 0), 0, 100)),
-    roadmap: likelihood(clamp(100 - scores.mind - 25, 0, 100)),
-    driver: `Wellbeing ${answerNum(a, "wellbeing", 5)}/10`,
-    basis: "Risk model",
-    dataIds: [],
-  });
-  odds.push({
-    id: "relationship",
-    outcome: "Serious strain in your closest relationship within 3 years",
-    noChange: likelihood(clamp(100 - scores.relationships + (flags.includes("debt_trap_risk") ? 10 : 0), 0, 100)),
-    roadmap: likelihood(clamp(100 - scores.relationships - 20, 0, 100)),
-    driver: answerNum(a, "qualityTime", 3) <= 2 ? "Not enough quality time" : "Current support and satisfaction",
-    basis: "Risk model",
-    dataIds: [],
-  });
+  const exerciseNone = str(a, "H06") === "0";
+  odds.push({ id: "health_decline", outcome: "Noticeable decline in physical health within 5 years", noChange: likelihood(healthRisk), roadmap: likelihood(clamp(healthRisk - 30 - (smokesDaily ? 10 : 0) - (exerciseNone ? 10 : 0), 0, 100)), driver: [smokesDaily && "daily tobacco", exerciseNone && "no exercise", condition && condition, str(a, "H01") === "poor" && "poor current health"].filter(Boolean).join(", ") || "current habits", basis: "Risk model", dataIds: ["icmr_diabetes", "icmr_hypertension"] });
+  if (workMode !== "retired") odds.push({ id: "career_plateau", outcome: workMode === "seeking" ? "Still out of work a year from now" : workMode === "student" ? "Struggles to land a good first job" : "Career stays flat for 3 years", noChange: likelihood(100 - scores.career), roadmap: likelihood(clamp(70 - scores.career, 0, 100)), driver: areas.career.factors.slice(0, 2).map((f) => f.label.toLowerCase()).join(", ") || "current trajectory", basis: "Risk model", dataIds: ["wef_fastest_growing", "wef_ai_transform"] });
+  odds.push({ id: "burnout", outcome: "Burnout or a long low-energy spell within 2 years", noChange: likelihood(clamp(100 - scores.mind + (flags.includes("burnout_risk") ? 10 : 0), 0, 100)), roadmap: likelihood(clamp(75 - scores.mind, 0, 100)), driver: `Wellbeing ${num(a, "W01") ?? "?"}/10`, basis: "Risk model", dataIds: [] });
+  odds.push({ id: "relationship", outcome: "Serious strain in your closest relationships within 3 years", noChange: likelihood(clamp(100 - scores.relationships + (flags.includes("debt_trap_risk") ? 10 : 0), 0, 100)), roadmap: likelihood(clamp(80 - scores.relationships, 0, 100)), driver: areas.relationships.factors[0]?.label ?? "current support", basis: "Risk model", dataIds: [] });
 
-  // ── Levers: what moves the odds most ────────────────────────────────────
+  // ── Levers ───────────────────────────────────────────────────────────────
   const levers: Lever[] = [];
   const changes = (from: SimResult, to: SimResult): string => {
     const parts: string[] = [];
     const big = (x: number, y: number) => Math.abs(x - y) >= 0.05;
     if (big(from.pDebtTrap3y, to.pDebtTrap3y)) parts.push(`debt-trap risk goes from ${pctRange(from.pDebtTrap3y)} to ${pctRange(to.pDebtTrap3y)}`);
-    if (big(from.pIncomeDouble5y, to.pIncomeDouble5y)) parts.push(`the chance of doubling your pay in 5 years goes from ${pctRange(from.pIncomeDouble5y)} to ${pctRange(to.pIncomeDouble5y)}`);
+    if (big(from.pIncomeDouble5y, to.pIncomeDouble5y)) parts.push(`the chance of doubling your income in 5 years goes from ${pctRange(from.pIncomeDouble5y)} to ${pctRange(to.pIncomeDouble5y)}`);
     if (big(from.pEmergencyFund3y, to.pEmergencyFund3y)) parts.push(`the chance of a 6-month emergency fund in 3 years goes from ${pctRange(from.pEmergencyFund3y)} to ${pctRange(to.pEmergencyFund3y)}`);
     if (from.pDebtFree5y !== null && to.pDebtFree5y !== null && big(from.pDebtFree5y, to.pDebtFree5y)) parts.push(`the chance of being debt-free in 5 years goes from ${pctRange(from.pDebtFree5y)} to ${pctRange(to.pDebtFree5y)}`);
     const nw0 = from.netWorthMedian[10], nw1 = to.netWorthMedian[10];
@@ -226,111 +170,96 @@ export function analyze(a: Answers): Analysis {
     const s = parts.slice(0, 2).join("; ");
     return s.charAt(0).toUpperCase() + s.slice(1) + ".";
   };
-  levers.push({ id: "career", area: "career", title: "Upskill and make one well-prepared job switch", effect: changes(noChange, leverCareer) });
-  levers.push({ id: "money", area: "finance", title: "Cut spending 8% and prepay the costliest loan first", effect: changes(noChange, leverMoney) });
-  if (leverNoNewLoan) {
-    levers.push({
-      id: "no_new_loan",
-      area: "finance",
-      title: `Don't take on the ${inr(money.upcomingDebt)} new loan as planned — renegotiate or share it`,
-      effect: changes(noChange, leverNoNewLoan),
-    });
-  }
-  if (smokesDaily) {
-    levers.push({ id: "smoking", area: "health", title: "Quit smoking with medical support", effect: "The single biggest change to your health forecast." });
-  }
-  if (flags.includes("untreated_condition")) {
-    levers.push({ id: "treat", area: "health", title: `Get your ${condition.charAt(0).toLowerCase() + condition.slice(1)} treated by a specialist`, effect: "Treatment is what changes the long-term course of most chronic conditions." });
-  }
+  if (noChange && leverCareer) levers.push({ id: "career", area: "career", title: workMode === "self" ? "Grow the business so it earns more without more of your hours" : "Upskill and make one well-prepared career move", effect: changes(noChange, leverCareer) });
+  if (noChange && leverMoney) levers.push({ id: "money", area: "finance", title: "Cut spending 8% and prepay the costliest loan first", effect: changes(noChange, leverMoney) });
+  if (noChange && leverNoNewLoan) levers.push({ id: "no_new_loan", area: "finance", title: `Don't take the ${inr(money.upcomingDebt)} new loan as planned — delay, shrink or share it`, effect: changes(noChange, leverNoNewLoan) });
+  for (let i = levers.length - 1; i >= 0; i--) if (levers[i].effect.startsWith("A smaller effect") && levers.length > 1) levers.splice(i, 1);
+  if (smokesDaily) levers.push({ id: "smoking", area: "health", title: "Quit tobacco with medical support", effect: "The single biggest change to your health forecast." });
+  if (flags.includes("untreated_condition")) levers.push({ id: "treat", area: "health", title: `Get your ${condition} looked after by a specialist`, effect: "Treatment is what changes the long-term course of most chronic conditions." });
+  if (flags.includes("no_health_insurance")) levers.push({ id: "insurance", area: "finance", title: "Get health insurance", effect: "One hospital stay without cover can wipe out years of savings." });
 
-  // ── Facts the report may quote ──────────────────────────────────────────
-  const firstName = answerStr(a, "firstName").trim().slice(0, 40);
-  const facts: string[] = [
-    `Age ${age}, ${label("gender", a.gender)}, lives in ${answerStr(a, "city") || "India"}.`,
-    `${label("education", a.education)}; works as ${answerStr(a, "profession") || "—"} (${label("status", a.status)}, ${label("industry", a.industry)}), ${answerNum(a, "experience")} years of experience.`,
-    `Job satisfaction ${answerNum(a, "jobSatisfaction", 3)}/5; professional growth ${answerNum(a, "growing", 3)}/5; learning last month: ${label("learningHours", a.learningHours)}; plans to switch: ${label("planSwitch", a.planSwitch)}; works ${label("workHours", a.workHours)} hours a week; work stress ${answerNum(a, "workStress", 3)}/5.`,
-    `Takes home ${inr(money.income)} a month; essential spending ${inr(money.expenses)}; savings ${inr(money.savings)}; loans ${inr(money.debt)} with EMIs of ${inr(money.emi)} a month; expects ${inr(money.upcomingDebt)} of new loans in 12 months.`,
-    `Feels financially secure: ${answerNum(a, "financialSecurity", 3)}/5; planning for the future: ${label("financialPlanning", a.financialPlanning)}. Supports family: ${label("dependents", a.dependents)}.`,
-    `Relationship: ${label("relationship", a.relationship)}${answerNum(a, "relationshipYears", 0) > 0 ? ` for ${answerNum(a, "relationshipYears")} years` : ""}; feels supported ${answerNum(a, "supported", 3)}/5; quality time ${answerNum(a, "qualityTime", 3)}/5; satisfaction ${answerNum(a, "relSatisfaction", 3)}/5; people to call in a crisis: ${label("crisisContacts", a.crisisContacts)}.`,
-    `Mental wellbeing ${answerNum(a, "wellbeing", 5)}/10; motivated ${answerNum(a, "motivated", 3)}/5; feels anxious or overwhelmed: ${label("anxious", a.anxious)}; mind practice: ${label("wellnessPractice", a.wellnessPractice)}; sleep: ${label("sleep", a.sleep)}.`,
-    `Exercise: ${label("exercise", a.exercise)} a week; healthy diet ${answerNum(a, "diet", 3)}/5; smoking: ${smoking ? label("smoking", smoking) : "not answered"}; alcohol: ${a.alcohol ? label("alcohol", a.alcohol) : "not answered"}; physical health: ${label("physicalHealth", a.physicalHealth)}${condition ? `; condition: ${condition} (treated by a doctor: ${label("conditionTreated", a.conditionTreated)})` : "; no long-term condition"}.`,
-    `Sense of purpose ${answerNum(a, "purposeSense", 3)}/5; reflection or spiritual practice: ${label("reflective", a.reflective)}; living up to potential ${answerNum(a, "potential", 3)}/5; working toward a long-term goal: ${label("goalsActive", a.goalsActive)}.`,
-  ];
+  // ── Facts by chapter (everything Gemini may quote) ───────────────────────
+  const facts = CHAPTERS.map((c) => ({ chapter: c.name, lines: [] as string[] }));
+  // filled by the prompt builder from raw answers; kept here for the basic report
+  const firstName = str(a, "A01").trim().slice(0, 40);
+  const state = str(a, "A04S");
+  const city = str(a, "A04C").trim();
+  const context: string[] = [];
+  if (["partly", "fully"].includes(str(a, "A07"))) context.push(`Supports ${labelOf(a, "A08") || "some"} people financially (${labelOf(a, "A07").toLowerCase()})${num(a, "M07") ? `, about ${inr(num(a, "M07")!)} a month` : ""}.`);
+  if (str(a, "A09") && str(a, "A09") !== "no") context.push(`Caring for: ${labelOf(a, "A09").toLowerCase()}.`);
+  if (str(a, "R03") === "yes") context.push(`Has children; family responsibilities hold back own goals: ${labelOf(a, "R10").toLowerCase() || "not said"}.`);
+  if (str(a, "C13")) context.push(`Works ${labelOf(a, "C13")} hours a week; work exhaustion: ${labelOf(a, "C14").toLowerCase()}.`);
+  if (condition) context.push(`Lives with ${condition}; impact on daily life ${labelOf(a, "H17") || "not said"}; under a doctor's care: ${labelOf(a, "H18").toLowerCase() || "not said"}.`);
+  const changesLife = list(a, "A10").filter((x) => x !== "none");
+  if (changesLife.length) context.push(`Big changes in the last 12 months: ${labelOf(a, "A10").toLowerCase()}.`);
+  if (str(a, "F07")) context.push(`Can put ${labelOf(a, "F07").toLowerCase()} a week into changing things; willingness to change ${labelOf(a, "F08") || "?"}.`);
+  if (list(a, "F09").length) context.push(`Won't compromise on: ${labelOf(a, "F09").toLowerCase()}.`);
 
-  const stuck = Array.isArray(a.stuck) ? (a.stuck as string[]).map((v) => AREAS.find((o) => o.value === v)?.label ?? v) : [];
+  const dataIds = Array.from(new Set([...odds.flatMap((o) => o.dataIds), "imf_cpi_2026", "imf_gdp_2026", "pay_avg_2026", payBaseId, "plfs_urban_ur", "rbi_household_debt", "rbi_nonhousing_share", "hh_savings_gdp", "icmr_diabetes", "icmr_prediabetes", "icmr_hypertension", "nfhs_insurance", "wef_fastest_growing", "wef_declining", "wef_ai_transform", ...(smokesDaily && /spondyl/i.test(condition) ? ["smoking_as"] : [])]));
 
-  const dataIds = Array.from(
-    new Set([
-      ...odds.flatMap((o) => o.dataIds),
-      "imf_cpi_2026",
-      "imf_gdp_2026",
-      "pay_avg_2026",
-      payBaseId,
-      "plfs_urban_ur",
-      "rbi_household_debt",
-      "rbi_nonhousing_share",
-      "hh_savings_gdp",
-      "icmr_diabetes",
-      "icmr_prediabetes",
-      "icmr_hypertension",
-      "nfhs_insurance",
-      "wef_fastest_growing",
-      "wef_declining",
-      "wef_ai_transform",
-      ...(smokesDaily && /spondyl/i.test(condition) ? ["smoking_as"] : []),
-    ])
-  );
+  const assumptions = noChange && roadmap
+    ? [
+        "4,000 simulated futures per scenario, month by month for 10 years.",
+        workMode === "retired" ? `Retirement income rises about ${pct(noChange.payGrowthMean)} a year.` : `Income grows about ${pct(noChange.payGrowthMean)} a year with no change (industry average ${payBase}%, adjusted for your career answers) and about ${pct(roadmap.payGrowthMean)} on the roadmap, plus a ${dp("asm_switch_jump").value}% jump from a well-prepared move in 60% of roadmap futures.`,
+        `Prices rise with IMF inflation forecasts (${dp("imf_cpi_2026").value}% then ${dp("imf_cpi_2027").value}%).`,
+        workMode === "retired" ? "No job-loss risk is modelled in retirement." : `Chance of ${workMode === "self" ? "a lean spell (income halves)" : "losing your job"} each year: about ${pct(noChange.jobLossAnnual)}, based on the urban unemployment rate of ${dp("plfs_urban_ur").value}% adjusted for your answers, lasting ${dp("asm_job_gap").value} months.`,
+        workMode === "self" ? "Your monthly income also swings up and down, based on how predictable you said it is." : "",
+        money.upcomingDebt > 0 && ["home", "vehicle"].includes(str(a, "M20P")) ? `The ${str(a, "M20P")} you plan to buy counts toward net worth: homes rising ${dp("asm_home_growth").value}% a year, vehicles losing ${dp("asm_vehicle_depreciation").value}% a year.` : "",
+        `Existing loans at ${money.loanRate ? `about ${money.loanRate}% (your answer)` : `about ${dp("asm_loan_rate").value}%`}; new loans at ${dp("asm_new_loan_rate").value}% (home loans over 20 years, vehicle and personal loans over 5); shortfalls covered by borrowing at ${dp("asm_borrow_rate").value}%.`,
+        `Unplanned medical costs of ${inr(dp("asm_medical_cost").value)} happen at random, more often with a long-term condition or poor health.`,
+      ].filter(Boolean)
+    : ["Roomee's money simulation needs a monthly income and essential spending. Without them, your money outlook is based on your answers and public data only."];
 
-  const assumptions = [
-    `4,000 simulated futures per scenario, month by month for 10 years.`,
-    `Pay grows about ${pct(noChange.payGrowthMean)} a year with no change (industry average ${dp(payBaseId).value}%, adjusted for your career answers) and about ${pct(roadmap.payGrowthMean)} on the roadmap, plus a ${dp("asm_switch_jump").value}% switch jump in 60% of roadmap futures.`,
-    `Prices rise with IMF inflation forecasts (${dp("imf_cpi_2026").value}% then ${dp("imf_cpi_2027").value}%).`,
-    `Chance of losing your job each year: about ${pct(noChange.jobLossAnnual)} (based on the urban unemployment rate of ${dp("plfs_urban_ur").value}%, adjusted for your career answers), with ${dp("asm_job_gap").value} months without pay.`,
-    `Existing loans at about ${dp("asm_loan_rate").value}% interest; new loans at ${dp("asm_new_loan_rate").value}% over ${dp("asm_new_loan_years").value} years; shortfalls covered by borrowing at ${dp("asm_borrow_rate").value}%.`,
-    `Unplanned medical costs of ${inr(dp("asm_medical_cost").value)} happen at random, more often with a chronic condition or poor health.`,
-  ];
-
+  const genderLabel = labelOf(a, "A03");
   return {
-    version: 1,
+    version: 3,
     generatedAt: new Date().toISOString(),
     person: {
       firstName,
       age,
-      gender: label("gender", a.gender),
-      city: answerStr(a, "city"),
-      education: label("education", a.education),
-      profession: answerStr(a, "profession"),
-      status: label("status", a.status),
-      industry: label("industry", a.industry),
-      cohort: `${label("gender", a.gender).toLowerCase() === "prefer not to say" ? "Adults" : label("gender", a.gender) + "s"} aged ${age < 25 ? "18–24" : age < 35 ? "25–34" : age < 45 ? "35–44" : age < 60 ? "45–59" : "60+"}, urban India, ${label("education", a.education).toLowerCase()}, ${label("industry", a.industry).toLowerCase()}`,
-      relationship: label("relationship", a.relationship),
-      relationshipYears: answerNum(a, "relationshipYears", 0) || null,
+      gender: genderLabel,
+      city,
+      state,
+      education: labelOf(a, "A05"),
+      workStatus: labelOf(a, "C01"),
+      workMode,
+      industry: labelOf(a, "C02"),
+      jobTitle: str(a, "C02T").trim(),
+      level: labelOf(a, "C04"),
+      cohort: `${!genderLabel || genderLabel === "Prefer not to say" ? "People" : genderLabel === "Non-binary" ? "Non-binary people" : genderLabel + "s"} aged ${age < 25 ? "18–24" : age < 35 ? "25–34" : age < 45 ? "35–44" : age < 60 ? "45–59" : "60+"} in ${state || "India"}${str(a, "C02") ? `, ${labelOf(a, "C02").toLowerCase()}` : ""}`,
+      relationship: labelOf(a, "R01"),
+      children: labelOf(a, "R03"),
       condition,
-      conditionTreated: label("conditionTreated", a.conditionTreated),
-      smoking: smoking ? label("smoking", smoking) : "",
-      fiveYears: answerStr(a, "fiveYears").slice(0, 600),
-      improveFirst: AREAS.find((o) => o.value === a.improveFirst)?.label ?? "",
-      stuck,
-      anythingElse: answerStr(a, "anythingElse").slice(0, 800),
+      conditionUnderCare: labelOf(a, "H18"),
+      smoking: labelOf(a, "H11"),
+      fiveYears: str(a, "F03T").slice(0, 600),
+      fiveYearPicks: labelOf(a, "F03"),
+      goal12m: labelOf(a, "F02"),
+      improveFirst: list(a, "F01").map((x) => AREA_LABEL[x as AreaId] ?? x),
+      values: labelOf(a, "P12"),
+      tone: (["direct", "supportive", "analytical", "mix"].includes(str(a, "F12")) ? str(a, "F12") : "direct") as Analysis["person"]["tone"],
+      anythingElse: str(a, "F13").slice(0, 800),
     },
     facts,
+    context,
     money: { ...money, emiShareNowText: pct(money.emiShareNow), emiShareNextText: pct(money.emiShareNext) },
     scores,
+    areas,
     bands,
     overall,
+    strongest,
+    priority,
     trajectory: { primary, secondary, summary },
     flags,
-    sims: { noChange, roadmap },
+    simAvailable,
+    sims: noChange && roadmap ? { noChange, roadmap } : null,
     odds,
     levers,
     payBaseId,
     dataIds,
     assumptions,
+    badges: CHAPTERS.map((c) => c.badge),
   };
-
-  function opt(ans: Answers, id: string) {
-    return String(ans[id] ?? "");
-  }
 }
 
 export function dataPointsFor(ids: string[]): DataPoint[] {

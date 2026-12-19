@@ -117,7 +117,7 @@ type GenerateOpts = {
   maxMs?: number;
 };
 
-async function streamOnce<T>(model: string, mode: "schema" | "plain", effort: NonNullable<GenerateOpts["effort"]>, opts: GenerateOpts): Promise<T> {
+async function streamOnce<T>(model: string, mode: "schema" | "plain", effort: NonNullable<GenerateOpts["effort"]>, opts: GenerateOpts, onStream?: StreamWatcher): Promise<T> {
   const isGemini3 = model.startsWith("gemini-3");
   const level = effort === "minimal" ? ThinkingLevel.MINIMAL : effort === "medium" ? ThinkingLevel.MEDIUM : ThinkingLevel.LOW;
   const prompt =
@@ -160,7 +160,10 @@ async function streamOnce<T>(model: string, mode: "schema" | "plain", effort: No
     });
     for await (const chunk of stream) {
       armIdle(); // thinking and text chunks both count as "still working"
-      text += chunk.text ?? "";
+      if (chunk.text) {
+        text += chunk.text;
+        onStream?.({ type: "text", text });
+      }
       finish = chunk.candidates?.[0]?.finishReason ?? finish;
     }
   } catch (err) {
@@ -178,7 +181,10 @@ async function streamOnce<T>(model: string, mode: "schema" | "plain", effort: No
   }
 }
 
-export async function generateJson<T>(opts: GenerateOpts, onQueued?: QueueWatcher): Promise<{ data: T; model: string }> {
+/** Real progress while Gemini works: "retry" when an attempt restarts, "text" with everything written so far. */
+export type StreamWatcher = (e: { type: "start" } | { type: "text"; text: string } | { type: "retry"; why: string }) => void;
+
+export async function generateJson<T>(opts: GenerateOpts, onQueued?: QueueWatcher, onStream?: StreamWatcher): Promise<{ data: T; model: string }> {
   return withSlot(async () => {
     let last: GeminiError | null = null;
     const baseEffort = opts.effort ?? ((process.env.GEMINI_THINKING as GenerateOpts["effort"]) || "low");
@@ -188,7 +194,8 @@ export async function generateJson<T>(opts: GenerateOpts, onQueued?: QueueWatche
       let effort = baseEffort;
       for (let attempt = 0; attempt < 4; attempt++) {
         try {
-          return { data: await streamOnce<T>(model, mode, effort, opts), model };
+          onStream?.({ type: attempt === 0 && model === models()[0] ? "start" : "retry", why: last?.kind ?? "" } as Parameters<StreamWatcher>[0]);
+          return { data: await streamOnce<T>(model, mode, effort, opts, onStream), model };
         } catch (err) {
           const msg = String((err as Error)?.message ?? err);
           const kind = classify(msg);
